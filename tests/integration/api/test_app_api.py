@@ -28,6 +28,17 @@ def test_cors_allows_a_configured_origin(api):
     assert "authorization" in response.headers["access-control-allow-headers"].lower()
 
 
+def test_cors_allows_the_patch_that_fills_the_real_amount(api):
+    # The browser sends this preflight before PATCH /predictions/{id}/actual (Validar screen).
+    response = api.client.options("/predictions/1/actual", headers={
+        "Origin": ALLOWED_ORIGIN, "Access-Control-Request-Method": "PATCH",
+        "Access-Control-Request-Headers": "authorization,content-type"})
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == ALLOWED_ORIGIN
+    assert "PATCH" in response.headers["access-control-allow-methods"]
+
+
 def test_cors_header_is_present_on_a_simple_request(api):
     response = api.client.get("/health", headers={"Origin": ALLOWED_ORIGIN})
 
