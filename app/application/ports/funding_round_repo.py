@@ -4,6 +4,10 @@ from app.domain.entities import FundingRound
 
 
 class FundingRoundRepository(Protocol):
+    """The real rounds of funding_rounds: CSV rows plus predictions whose real amount a
+    person validated. A prediction still waiting for its real amount is never returned,
+    so the AI result never reaches training nor company history (final exam S5)."""
+
     def add_many(self, rounds: list[FundingRound]) -> int:
         """Insert in the given order, skipping duplicates: a row whose round_id or row hash
         (`FundingRound.row_hash`) is already stored or appears earlier in `rounds`.

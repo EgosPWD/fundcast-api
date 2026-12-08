@@ -13,6 +13,7 @@ from app.application.use_cases.predict_round import PredictRound
 from app.application.use_cases.register_user import RegisterUser
 from app.application.use_cases.retrain_model import RetrainModel
 from app.application.use_cases.upload_training_file import UploadTrainingFile
+from app.application.use_cases.validate_prediction import ValidatePrediction
 from app.domain.entities import (
     CategoryWarning,
     MAX_TRAINING_FILE_BYTES,
@@ -35,6 +36,7 @@ from app.domain.errors import (
     InvalidInputError,
     InvalidTrainingFileError,
     ModelNotAvailableError,
+    NotFoundError,
     RetrainInProgressError,
 )
 from tests.unit.fakes import (
@@ -69,8 +71,9 @@ def add_active_model(models: InMemoryModelVersionRepository, mae_log: float = 0.
 
 def round_input(**overrides) -> FundingRoundInput:
     data = {"year": 2025, "founded_year": 2021, "stage": "Seed", "sector": "Fintech",
-            "country": "Chile"}
+            "country": "Chile", "company_domain": "new.io"}
     data.update(overrides)
+    data.setdefault("announced_date", date(data["year"], 3, 1))
     return FundingRoundInput(**data)
 
 
@@ -264,6 +267,45 @@ class TestListPredictions:
     def test_invalid_pagination_is_rejected(self, page, size):
         with pytest.raises(InvalidInputError):
             ListPredictions(self.repo).execute(ADMIN, page=page, size=size)
+
+
+class TestValidatePrediction:
+    """Final exam S4: a person fills the real amount of a prediction by hand."""
+
+    def setup_method(self):
+        self.repo = InMemoryPredictionRepository()
+        self.own = self.repo.add(Prediction(user_id=1, model_version_id=1, input=round_input(),
+                                            estimated_amount_usd=2e6, estimated_log10=6.3))
+        self.validate = ValidatePrediction(self.repo)
+
+    def test_owner_stores_the_real_amount_next_to_the_ai_result(self):
+        validated = self.validate.execute(TokenClaims(1, Role.USER), self.own.id, 1_750_000)
+
+        assert (validated.actual_amount_usd, validated.validated_by) == (1_750_000, 1)
+        assert validated.validated_at is not None
+        assert validated.estimated_amount_usd == 2e6
+        assert self.repo.get(self.own.id) == validated
+
+    def test_a_later_value_replaces_the_first_one(self):
+        self.validate.execute(TokenClaims(1, Role.USER), self.own.id, 1_000_000)
+
+        again = self.validate.execute(ADMIN, self.own.id, 3_000_000)
+
+        assert (again.actual_amount_usd, again.validated_by) == (3_000_000, ADMIN.user_id)
+
+    def test_another_user_cannot_see_or_validate_it(self):
+        with pytest.raises(NotFoundError):
+            self.validate.execute(TokenClaims(2, Role.USER), self.own.id, 1_000_000)
+        assert self.repo.get(self.own.id).actual_amount_usd is None
+
+    def test_unknown_prediction_is_not_found(self):
+        with pytest.raises(NotFoundError):
+            self.validate.execute(ADMIN, 999, 1_000_000)
+
+    @pytest.mark.parametrize("amount", [0, -5, float("inf"), float("nan")])
+    def test_amount_must_be_a_positive_finite_number(self, amount):
+        with pytest.raises(InvalidInputError, match="actual_amount_usd"):
+            self.validate.execute(ADMIN, self.own.id, amount)
 
 
 class TestGetMetrics:

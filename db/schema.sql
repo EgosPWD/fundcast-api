@@ -113,5 +113,41 @@ CREATE UNIQUE INDEX uq_funding_rounds_row_hash ON funding_rounds (row_hash);
 
 UPDATE alembic_version SET version_num='0002' WHERE alembic_version.version_num = '0001';
 
+-- Running upgrade 0002 -> 0003
+
+ALTER TABLE funding_rounds ADD COLUMN origin VARCHAR(16) DEFAULT 'upload' NOT NULL;
+
+ALTER TABLE funding_rounds ADD COLUMN predicted_amount_usd FLOAT;
+
+ALTER TABLE funding_rounds ADD COLUMN predicted_log10 FLOAT;
+
+ALTER TABLE funding_rounds ADD COLUMN user_id INTEGER;
+
+ALTER TABLE funding_rounds ADD FOREIGN KEY(user_id) REFERENCES users (id);
+
+ALTER TABLE funding_rounds ADD COLUMN model_version_id INTEGER;
+
+ALTER TABLE funding_rounds ADD FOREIGN KEY(model_version_id) REFERENCES model_versions (id);
+
+ALTER TABLE funding_rounds ADD COLUMN prediction_input JSONB;
+
+ALTER TABLE funding_rounds ADD COLUMN validated_by INTEGER;
+
+ALTER TABLE funding_rounds ADD FOREIGN KEY(validated_by) REFERENCES users (id);
+
+ALTER TABLE funding_rounds ADD COLUMN validated_at TIMESTAMP WITH TIME ZONE;
+
+ALTER TABLE funding_rounds ADD CONSTRAINT ck_funding_rounds_origin CHECK (origin IN ('upload', 'prediction'));
+
+ALTER TABLE funding_rounds ADD CONSTRAINT ck_funding_rounds_prediction_fields CHECK (origin = 'upload' OR (predicted_amount_usd IS NOT NULL AND predicted_log10 IS NOT NULL AND user_id IS NOT NULL AND model_version_id IS NOT NULL AND prediction_input IS NOT NULL));
+
+CREATE INDEX ix_funding_rounds_origin_user_id_created_at ON funding_rounds (origin, user_id, created_at);
+
+DROP INDEX ix_predictions_user_id_created_at;
+
+DROP TABLE predictions;
+
+UPDATE alembic_version SET version_num='0003' WHERE alembic_version.version_num = '0002';
+
 COMMIT;
 

@@ -1,3 +1,4 @@
+from datetime import date
 import math
 import warnings
 from pathlib import Path
@@ -24,8 +25,9 @@ def predictor() -> SklearnPredictor:
 
 def features(**overrides) -> dict:
     data = {"year": 2025, "founded_year": 2021, "stage": "Seed", "sector": "Fintech",
-            "country": "United States"}
+            "country": "United States", "company_domain": "acme.io"}
     data.update(overrides)
+    data.setdefault("announced_date", date(data["year"], 3, 1))
     return FundingRoundInput(**data).to_features(history=None, lead_freq_map=LEAD_FREQ_MAP)
 
 

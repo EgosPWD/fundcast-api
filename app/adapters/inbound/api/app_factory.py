@@ -18,6 +18,7 @@ from app.adapters.inbound.api.use_case_ports import (
     RegisterUserUseCase,
     RetrainModelUseCase,
     UploadTrainingFileUseCase,
+    ValidatePredictionUseCase,
 )
 from app.application.ports.token_service import TokenService
 
@@ -28,6 +29,7 @@ class ApiUseCases:
     login: LoginUseCase
     predict_round: PredictRoundUseCase
     list_predictions: ListPredictionsUseCase
+    validate_prediction: ValidatePredictionUseCase
     get_metrics: GetMetricsUseCase
     get_options: GetOptionsUseCase
     upload_training_file: UploadTrainingFileUseCase

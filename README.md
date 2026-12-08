@@ -12,7 +12,8 @@ Trabajo final de la materia de IA. El cliente web vive en otro repositorio; este
 | Requisito | Endpoint | Rol |
 |---|---|---|
 | Enviar datos al modelo y obtener la predicción | `POST /predict` | user, admin |
-| Historial de predicciones: datos enviados y resultado | `GET /predictions?page=1&size=20` | user (solo las suyas), admin (todas) |
+| Historial de predicciones: datos enviados, resultado de la IA y resultado real | `GET /predictions?page=1&size=20` | user (solo las suyas), admin (todas) |
+| Llenar a mano el monto real de una predicción | `PATCH /predictions/{id}/actual` | user (solo las suyas), admin (todas) |
 | Métricas de rendimiento del modelo | `GET /metrics` | user, admin |
 | Reentrenar el modelo con información actualizada | `POST /retrain` | admin |
 | Enviar el archivo de entrenamiento (CSV) | `POST /training-files` | admin |
@@ -66,14 +67,15 @@ La base de datos **empieza vacía**: no se carga ningún CSV ni se registra ning
 3. `POST /predict` con el cuerpo de ejemplo:
    ```json
    {
-     "year": 2025, "founded_year": 2021, "stage": "Seed", "sector": "Fintech",
-     "country": "United States", "city": "New York",
+     "year": 2025, "announced_date": "2025-03-14", "founded_year": 2021,
+     "stage": "Seed", "sector": "Fintech", "country": "United States",
+     "company_domain": "acme.io", "city": "New York",
      "investor_count": 3, "lead_investor": "Y Combinator",
      "news_mentions": 2, "news_source": "techcrunch.com",
-     "company_domain": "acme.io", "prev_rounds": 1, "prev_amount_usd": 1500000
+     "prev_rounds": 1, "prev_amount_usd": 1500000
    }
    ```
-   Son obligatorios `year`, `founded_year`, `stage`, `sector` y `country`. La respuesta trae:
+   Son obligatorios `year`, `announced_date` (del mismo año que `year`), `founded_year`, `stage`, `sector`, `country` y `company_domain`. La respuesta trae:
    - `estimated_amount_usd`: el monto estimado.
    - `estimated_log10`: el mismo valor en log10.
    - `range_usd`: el estimado × / ÷ 1,5.
@@ -84,6 +86,17 @@ La base de datos **empieza vacía**: no se carga ningún CSV ni se registra ning
    Los textos categóricos deben coincidir tal cual con `GET /options` (vocabulario del modelo activo, que cambia cuando un reentrenamiento se activa). `news_source` son dominios, p. ej. `techcrunch.com`. `company_domain` se normaliza (minúsculas, sin `http(s)://`, `www.` ni ruta). Si llega `prev_amount_usd`, `n_prev_rounds` es al menos 1.
 
    **Historial de la empresa:** si `company_domain` existe en `funding_rounds`, se usan sus rondas con `year <=` el año de la ronda nueva que se predice.
+
+### Predicciones y resultado real: una sola tabla
+
+Las filas cargadas desde CSV y las predicciones se guardan en la misma tabla, `funding_rounds`. La columna `origin` dice de dónde vino cada fila (`upload` o `prediction`). Cada fila tiene dos resultados:
+
+| Columna | Qué guarda | Fila de un CSV | Fila de una predicción |
+|---|---|---|---|
+| `predicted_amount_usd` | resultado de la IA | vacía | el monto que predijo el modelo |
+| `amount_usd` | resultado real | el monto del archivo | vacía hasta que alguien la llena con `PATCH /predictions/{id}/actual` |
+
+Mientras una predicción no tiene monto real (`amount_status = "pending"`), no cuenta para nada: ni para entrenar, ni para el historial de la empresa, ni para `GET /options`. Cuando alguien llena el monto real, la fila pasa a `verified` y desde el próximo `/retrain` es una ronda más. **Nunca se entrena con lo que generó la IA.**
 
 ## Demo del flujo del docente
 
@@ -109,7 +122,7 @@ Al final, `funding_rounds` tiene 20.227 filas: cada fila original una sola vez y
 
 ### Cómo funciona `/retrain`
 
-- Cada reentrenamiento usa **todas** las filas de `funding_rounds` para calcular las variables de historial, como `n_prev_rounds`, `prev_log_amount` y `lead_freq`.
+- Cada reentrenamiento usa las filas reales de `funding_rounds` (las de CSV y las predicciones con monto real) para calcular las variables de historial, como `n_prev_rounds`, `prev_log_amount` y `lead_freq`.
 - La **partición 80/20 estratificada nueva** (`random_state=42`) solo incluye las rondas usables: `amount_status == "verified"` y `amount_usd` de al menos 1.000 USD. Una ronda `not_disclosed` o `failed_check` cuenta para el historial de su empresa, pero no entra ni en el entrenamiento ni en el test.
 - Entrena con los hiperparámetros ganadores del notebook, sin repetir la búsqueda.
 - La versión nueva se activa solo si `MAE_log_nuevo <= MAE_log_activo + 0.01`, comparando con el MAE **guardado** de la versión activa. Si no, se guarda inactiva y se avisa en `message`.

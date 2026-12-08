@@ -20,6 +20,7 @@ from app.application.use_cases.list_predictions import ListPredictions
 from app.application.use_cases.login import Login
 from app.application.use_cases.predict_round import PredictRound
 from app.application.use_cases.register_user import RegisterUser
+from app.application.use_cases.validate_prediction import ValidatePrediction
 from datetime import date
 
 from app.domain.entities import (
@@ -132,6 +133,7 @@ def api(predictor) -> ApiContext:
             login=Login(users, hasher, tokens),
             predict_round=PredictRound(models, predictor, predictions, rounds),
             list_predictions=ListPredictions(predictions),
+            validate_prediction=ValidatePrediction(predictions),
             get_metrics=GetMetrics(models),
             get_options=GetOptions(models, predictor, rounds),
             upload_training_file=upload,

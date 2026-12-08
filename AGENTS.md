@@ -50,10 +50,11 @@ Las pruebas lentas (`test_db_training_flow.py`, `test_notebook_parity.py`) verif
 
 ### Predicción y reentrenamiento
 
-- `POST /predict` recibe los datos de una ronda nueva; `FundingRoundInput.to_features` (en `app/domain/entities.py`) deriva las 14 variables. Si `company_domain` existe en `funding_rounds`, el historial sale de la tabla con las rondas de `year <=` el año pedido.
+- `funding_rounds` es la única tabla de rondas: filas de CSV (`origin = 'upload'`) y predicciones (`origin = 'prediction'`, con `predicted_amount_usd`). `amount_usd` es el resultado real. Una predicción sin monto real nunca se lee para entrenar, para el historial ni para `/options` (filtro `_REAL` en `funding_round_repo.py`); `PATCH /predictions/{id}/actual` la pasa a `verified`.
+- `POST /predict` recibe los datos de una ronda nueva, con `announced_date` y `company_domain` obligatorios; `FundingRoundInput.to_features` (en `app/domain/entities.py`) deriva las 14 variables. Si `company_domain` existe en `funding_rounds`, el historial sale de la tabla con las rondas de `year <=` el año pedido.
 - Las categorías válidas son el vocabulario del `TargetEncoder` del modelo **activo** (sin `"Unknown"`). `GET /options` lo expone y `/predict` devuelve `warnings` con `code`, `field` y `value` para cada valor desconocido.
 - `POST /training-files` revisa cada fila: las inválidas van a `rows_rejected`, las duplicadas (mismo `round_id` o mismo `row_hash` de `FundingRound.row_hash`, ya guardadas o repetidas en el archivo) a `rows_duplicated` y solo las nuevas se guardan (`rows_inserted`). Solo un archivo ilegible o sin columnas obligatorias da 422.
-- `/retrain` usa todas las filas de `funding_rounds`, hace una partición nueva y entrena con los hiperparámetros ganadores, sin repetir la búsqueda. La versión nueva se activa solo si `MAE_log_nuevo <= MAE_log_activo + 0.01`. Un reentrenamiento fallido no toca el modelo activo.
+- `/retrain` usa las filas reales de `funding_rounds`, hace una partición nueva y entrena con los hiperparámetros ganadores, sin repetir la búsqueda. La versión nueva se activa solo si `MAE_log_nuevo <= MAE_log_activo + 0.01`. Un reentrenamiento fallido no toca el modelo activo.
 
 ## Contrato con el cliente web
 

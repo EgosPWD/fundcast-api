@@ -7,11 +7,11 @@ import pytest
 from app.domain.entities import UNDISCLOSED_WARNING
 from tests.integration.api.conftest import register_and_login
 
-MINIMAL = {"year": 2025, "founded_year": 2021, "stage": "Seed", "sector": "Fintech",
-           "country": "United States"}
+MINIMAL = {"year": 2025, "announced_date": "2025-03-14", "founded_year": 2021, "stage": "Seed",
+           "sector": "Fintech", "country": "United States", "company_domain": "acme.io"}
 CONTRACT_EXAMPLE = {**MINIMAL, "city": "New York", "investor_count": 3,
                     "lead_investor": "Y Combinator", "news_mentions": 2,
-                    "news_source": "techcrunch.com", "company_domain": "acme.io", "prev_rounds": 1,
+                    "news_source": "techcrunch.com", "prev_rounds": 1,
                     "prev_amount_usd": 1500000}
 RESPONSE_FIELDS = {"prediction_id", "estimated_amount_usd", "estimated_log10", "range_usd",
                    "model_version", "warning", "warnings"}
@@ -47,7 +47,7 @@ def test_predict_with_minimal_fields(api, user_headers):
 
 def test_predict_with_explicit_nulls(api, user_headers):
     payload = {**MINIMAL, "city": None, "investor_count": None, "lead_investor": None,
-               "news_mentions": None, "news_source": None, "company_domain": None,
+               "news_mentions": None, "news_source": None,
                "prev_rounds": None, "prev_amount_usd": None}
 
     response = api.client.post("/predict", json=payload, headers=user_headers)
@@ -74,7 +74,8 @@ def test_undisclosed_stage_returns_the_warning(api, user_headers):
     assert response.json()["warning"] == UNDISCLOSED_WARNING
 
 
-@pytest.mark.parametrize("missing", ["year", "founded_year", "stage", "sector", "country"])
+@pytest.mark.parametrize("missing", ["year", "announced_date", "founded_year", "stage",
+                                     "sector", "country", "company_domain"])
 def test_predict_without_a_required_field_returns_422(api, user_headers, missing):
     payload = {k: v for k, v in MINIMAL.items() if k != missing}
 
@@ -87,9 +88,11 @@ def test_predict_without_a_required_field_returns_422(api, user_headers, missing
 
 @pytest.mark.parametrize("override,message", [
     ({"stage": "   "}, "stage must not be empty"),
+    ({"company_domain": "https://"}, "company_domain must not be empty"),
+    ({"announced_date": "2024-12-31"}, "announced_date must be in the same year as year"),
     ({"prev_amount_usd": 0}, "prev_amount_usd must be greater than 0"),
     ({"prev_rounds": -1}, "prev_rounds must be greater than or equal to 0"),
-    ({"year": 2024, "founded_year": 2025},
+    ({"year": 2024, "announced_date": "2024-05-01", "founded_year": 2025},
      "founded_year must not be later than year (company_age would be negative)"),
 ])
 def test_predict_with_a_domain_rule_violation_returns_422(api, user_headers, override, message):
@@ -158,7 +161,9 @@ def test_history_item_has_the_sent_data_and_the_result(api, user_headers):
     assert item["model_version_id"] == 1
     assert item["input"]["stage"] == "Seed"
     assert item["input"]["city"] is None
+    assert item["input"]["announced_date"] == "2025-03-14"
     assert item["created_at"]
+    assert (item["actual_amount_usd"], item["validated_at"]) == (None, None)
 
 
 def test_history_is_paginated(api, user_headers):
@@ -247,3 +252,57 @@ def test_metrics_returns_the_active_version_and_history(api, user_headers):
     assert (body["active"]["n_train"], body["active"]["n_test"]) == (12758, 3190)
     assert [v["version"] for v in body["versions"]] == [1]
     assert "artifact_path" not in body["active"]
+
+
+class TestFillTheRealAmount:
+    """Final exam S4: PATCH /predictions/{id}/actual stores the real amount by hand."""
+
+    def test_owner_fills_the_real_amount_and_the_history_shows_both_results(
+            self, api, user_headers):
+        predicted = api.client.post("/predict", json=MINIMAL, headers=user_headers).json()
+
+        response = api.client.patch(f"/predictions/{predicted['prediction_id']}/actual",
+                                    json={"actual_amount_usd": 1750000}, headers=user_headers)
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["id"] == predicted["prediction_id"]
+        assert body["actual_amount_usd"] == 1750000
+        assert body["estimated_amount_usd"] == pytest.approx(predicted["estimated_amount_usd"])
+        assert body["validated_at"]
+        item = api.client.get("/predictions", headers=user_headers).json()["items"][0]
+        assert item["actual_amount_usd"] == 1750000
+
+    def test_admin_can_fill_any_prediction(self, api, user_headers, admin_headers):
+        predicted = api.client.post("/predict", json=MINIMAL, headers=user_headers).json()
+
+        response = api.client.patch(f"/predictions/{predicted['prediction_id']}/actual",
+                                    json={"actual_amount_usd": 900000}, headers=admin_headers)
+
+        assert response.status_code == 200
+
+    def test_another_user_gets_404(self, api, user_headers):
+        predicted = api.client.post("/predict", json=MINIMAL, headers=user_headers).json()
+        other = register_and_login(api.client, "other@example.com")
+
+        response = api.client.patch(f"/predictions/{predicted['prediction_id']}/actual",
+                                    json={"actual_amount_usd": 900000}, headers=other)
+
+        assert response.status_code == 404
+        assert response.json() == {"detail": f"Prediction {predicted['prediction_id']} not found"}
+
+    @pytest.mark.parametrize("body", [{"actual_amount_usd": 0}, {"actual_amount_usd": -1}])
+    def test_non_positive_amount_returns_422(self, api, user_headers, body):
+        predicted = api.client.post("/predict", json=MINIMAL, headers=user_headers).json()
+
+        response = api.client.patch(f"/predictions/{predicted['prediction_id']}/actual",
+                                    json=body, headers=user_headers)
+
+        assert response.status_code == 422
+        assert response.json() == {
+            "detail": "actual_amount_usd must be a positive, finite number"}
+
+    def test_requires_a_token(self, api):
+        response = api.client.patch("/predictions/1/actual", json={"actual_amount_usd": 1})
+
+        assert response.status_code == 401

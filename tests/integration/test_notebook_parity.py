@@ -43,7 +43,8 @@ def predictor():
 def test_prediction_matches_the_notebook(prepared, predictor, index):
     row = prepared.loc[index]
     round_input = FundingRoundInput(
-        year=int(row.year), founded_year=int(row.founded_year), stage=row.stage,
+        year=int(row.year), announced_date=row.announced_date.date(),
+        founded_year=int(row.founded_year), stage=row.stage,
         sector=row.sector, country=row.country, city=_value(row.city),
         investor_count=int(row.investor_count), lead_investor=_value(row.lead_investor),
         news_mentions=int(row.news_mentions), news_source=_value(row.news_source),

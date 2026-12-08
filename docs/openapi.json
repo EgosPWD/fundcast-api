@@ -136,7 +136,7 @@
           "predictions"
         ],
         "summary": "Predict",
-        "description": "Estimate the round amount in USD and store it in the caller's history.",
+        "description": "Estimate the round amount in USD and store it as a new row of `funding_rounds`\n(AI result filled, real result empty until someone validates it).",
         "operationId": "predict_predict_post",
         "requestBody": {
           "content": {
@@ -276,6 +276,96 @@
               }
             },
             "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
+    },
+    "/predictions/{prediction_id}/actual": {
+      "patch": {
+        "tags": [
+          "predictions"
+        ],
+        "summary": "Fill Actual Amount",
+        "description": "Store the real amount of a prediction, entered by hand. A `user` fills only their own\npredictions, an `admin` any. From then on the row is used to retrain.",
+        "operationId": "fill_actual_amount_predictions__prediction_id__actual_patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "prediction_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "description": "id from POST /predict or GET /predictions",
+              "title": "Prediction Id"
+            },
+            "description": "id from POST /predict or GET /predictions"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActualAmountRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PredictionItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
           },
           "422": {
             "content": {
@@ -531,6 +621,23 @@
   },
   "components": {
     "schemas": {
+      "ActualAmountRequest": {
+        "properties": {
+          "actual_amount_usd": {
+            "type": "number",
+            "title": "Actual Amount Usd",
+            "description": "Real round amount in USD, greater than 0",
+            "examples": [
+              1750000
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "actual_amount_usd"
+        ],
+        "title": "ActualAmountRequest"
+      },
       "Body_upload_training_file_training_files_post": {
         "properties": {
           "file": {
@@ -810,6 +917,15 @@
               2025
             ]
           },
+          "announced_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Announced Date",
+            "description": "Round date; its year must equal `year`",
+            "examples": [
+              "2025-03-14"
+            ]
+          },
           "founded_year": {
             "type": "integer",
             "title": "Founded Year",
@@ -836,6 +952,14 @@
             "title": "Country",
             "examples": [
               "United States"
+            ]
+          },
+          "company_domain": {
+            "type": "string",
+            "title": "Company Domain",
+            "description": "Company web domain; it links the company history",
+            "examples": [
+              "acme.io"
             ]
           },
           "city": {
@@ -908,20 +1032,6 @@
               "techcrunch.com"
             ]
           },
-          "company_domain": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Company Domain",
-            "examples": [
-              "acme.io"
-            ]
-          },
           "prev_rounds": {
             "anyOf": [
               {
@@ -954,13 +1064,15 @@
         "type": "object",
         "required": [
           "year",
+          "announced_date",
           "founded_year",
           "stage",
           "sector",
-          "country"
+          "country",
+          "company_domain"
         ],
         "title": "PredictRequest",
-        "description": "What the client sends; the API derives the 14 model columns from it.\n\nUnknown fields (for example `news_excerpt`) are ignored and never stored."
+        "description": "What the client sends; the API derives the 14 model columns from it.\n\nThe prediction is stored as a new row of `funding_rounds`, so the round date and the\ncompany are required. Unknown fields (for example `news_excerpt`) are ignored and\nnever stored."
       },
       "PredictResponse": {
         "properties": {
@@ -1043,11 +1155,36 @@
           },
           "estimated_amount_usd": {
             "type": "number",
-            "title": "Estimated Amount Usd"
+            "title": "Estimated Amount Usd",
+            "description": "AI result (`resultado_prediccion`)"
           },
           "estimated_log10": {
             "type": "number",
             "title": "Estimated Log10"
+          },
+          "actual_amount_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Amount Usd",
+            "description": "Real amount entered by a person (`resultado_real`); only validated predictions are used to retrain"
+          },
+          "validated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validated At"
           },
           "created_at": {
             "anyOf": [
