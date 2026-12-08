@@ -164,6 +164,11 @@ class TestRowHash:
     def test_any_different_value_gives_another_hash(self, change):
         assert self.row(**change).row_hash() != self.row().row_hash()
 
+    def test_a_separator_inside_a_value_does_not_merge_two_fields(self):
+        first = self.row(country="US|New", city="York").row_hash()
+
+        assert first != self.row(country="US", city="New|York").row_hash()
+
     def test_storage_metadata_does_not_change_the_hash(self):
         assert self.row(id=7, training_file_id=3).row_hash() == self.row().row_hash()
 

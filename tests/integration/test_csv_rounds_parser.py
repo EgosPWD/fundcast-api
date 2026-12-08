@@ -188,3 +188,33 @@ def test_infinite_amount_rejects_only_that_row(tmp_path, amount):
 
     assert parsed.rejected == 1
     assert [r.round_id for r in parsed.rounds] == ["r2"]
+
+
+@pytest.mark.parametrize("investor_count", ["2147483648", "-2147483649", "99999999999"])
+def test_integer_outside_the_database_range_rejects_only_that_row(tmp_path, investor_count):
+    # PostgreSQL INTEGER is 32-bit: an out-of-range value must not fail the whole insert.
+    bad = ROW_B.replace(",1,0,", f",{investor_count},0,").replace("r2", "r3")
+
+    parsed = CsvRoundsParser().parse(write(tmp_path, HEADER, ROW_A, bad))
+
+    assert parsed.rejected == 1
+    assert [r.round_id for r in parsed.rounds] == ["r1"]
+
+
+def test_largest_database_integer_is_accepted(tmp_path):
+    row = ROW_B.replace(",1,0,", ",2147483647,0,")
+
+    parsed = CsvRoundsParser().parse(write(tmp_path, HEADER, row))
+
+    assert parsed.rejected == 0
+    assert parsed.rounds[0].investor_count == 2147483647
+
+
+def test_a_first_row_in_another_date_format_does_not_reject_the_iso_rows(tmp_path):
+    us_date = ROW_B.replace("2024-06-15", "06/15/2024").replace("r2", "r0")
+
+    parsed = CsvRoundsParser().parse(write(tmp_path, HEADER, us_date, ROW_A, ROW_B))
+
+    assert parsed.rejected == 1
+    assert [r.round_id for r in parsed.rounds] == ["r1", "r2"]
+    assert parsed.rounds[1].announced_date == date(2024, 6, 15)
