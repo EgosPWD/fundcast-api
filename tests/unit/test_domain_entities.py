@@ -28,8 +28,10 @@ def make_input(**overrides) -> FundingRoundInput:
         "stage": "Seed",
         "sector": "Fintech",
         "country": "United States",
+        "company_domain": "acme.io",
     }
     data.update(overrides)
+    data.setdefault("announced_date", date(data["year"], 3, 1))
     return FundingRoundInput(**data)
 
 
@@ -127,20 +129,20 @@ class TestFundingRoundInputToFeatures:
         with pytest.raises(InvalidInputError, match="prev_rounds"):
             make_input(prev_rounds=-1)
 
-    @pytest.mark.parametrize("field", ["stage", "sector", "country"])
+    @pytest.mark.parametrize("field", ["stage", "sector", "country", "company_domain"])
     def test_blank_required_text_is_rejected(self, field):
         with pytest.raises(InvalidInputError, match=field):
             make_input(**{field: "   "})
 
     def test_text_fields_are_stripped_and_blank_optionals_become_null(self):
         round_input = make_input(country="  Chile ", lead_investor=" Sequoia ",
-                                 company_domain="  ", news_source=" ")
+                                 city="  ", news_source=" ")
 
         result = features(round_input)
 
         assert result["country"] == "Chile"
         assert (result["lead_investor"], result["lead_freq"]) == ("Sequoia", 8)
-        assert round_input.company_domain is None and result["news_source"] is None
+        assert result["city"] is None and result["news_source"] is None
 
 
 class TestRowHash:
@@ -247,8 +249,25 @@ class TestCompanyDomainNormalization:
     def test_variants_normalize_to_the_bare_domain(self, raw):
         assert make_input(company_domain=raw).company_domain == "acme.io"
 
-    def test_blank_domain_after_normalization_is_null(self):
-        assert make_input(company_domain="https://").company_domain is None
+    def test_blank_domain_after_normalization_is_rejected(self):
+        with pytest.raises(InvalidInputError, match="company_domain"):
+            make_input(company_domain="https://")
+
+
+class TestPredictionInputNeedsTheRoundDate:
+    """Final exam S3: a prediction is a full row of funding_rounds."""
+
+    def test_announced_date_year_must_match_year(self):
+        with pytest.raises(InvalidInputError, match="announced_date"):
+            make_input(year=2025, announced_date=date(2024, 12, 31))
+
+    def test_announced_date_and_company_domain_are_required(self):
+        with pytest.raises(TypeError):
+            FundingRoundInput(year=2025, founded_year=2021, stage="Seed",  # type: ignore[call-arg]
+                              sector="Fintech", country="Chile")
+
+    def test_valid_round_keeps_its_date(self):
+        assert make_input(announced_date=date(2025, 6, 9)).announced_date == date(2025, 6, 9)
 
 
 class TestModelVocabularyWarnings:

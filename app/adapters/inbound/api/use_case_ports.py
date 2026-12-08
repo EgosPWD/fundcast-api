@@ -36,6 +36,11 @@ class ListPredictionsUseCase(Protocol):
     def execute(self, requester: TokenClaims, page: int, size: int) -> Page[Prediction]: ...
 
 
+class ValidatePredictionUseCase(Protocol):
+    def execute(self, requester: TokenClaims, prediction_id: int,
+                actual_amount_usd: float) -> Prediction: ...
+
+
 class GetMetricsUseCase(Protocol):
     def execute(self) -> MetricsReport: ...
 

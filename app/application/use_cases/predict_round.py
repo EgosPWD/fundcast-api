@@ -62,6 +62,6 @@ class PredictRound:
         the client's values are used only for companies that are not stored at all.
         """
         domain = round_input.company_domain
-        if domain is None or not self._funding_rounds.has_company(domain):
+        if not self._funding_rounds.has_company(domain):
             return None
         return CompanyHistory.from_rounds(self._funding_rounds.history(domain, round_input.year))

@@ -53,6 +53,17 @@ class InMemoryPredictionRepository:
         self.items.append(stored)
         return stored
 
+    def get(self, prediction_id: int) -> Prediction | None:
+        found = next((p for p in self.items if p.id == prediction_id), None)
+        return replace(found) if found else None
+
+    def set_actual(self, prediction_id: int, actual_amount_usd: float,
+                   validated_by: int) -> Prediction:
+        index = next(i for i, p in enumerate(self.items) if p.id == prediction_id)
+        self.items[index] = replace(self.items[index], actual_amount_usd=actual_amount_usd,
+                                    validated_by=validated_by, validated_at=NOW)
+        return replace(self.items[index])
+
     def list(self, user_id: int | None, page: int, size: int) -> Page[Prediction]:
         rows = [p for p in reversed(self.items) if user_id is None or p.user_id == user_id]
         start = (page - 1) * size

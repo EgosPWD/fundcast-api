@@ -1,10 +1,11 @@
 from dataclasses import asdict
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Path, Query
 
 from app.adapters.inbound.api import deps
 from app.adapters.inbound.api.schemas import (
+    ActualAmountRequest,
     CategoryWarningSchema,
     ErrorResponse,
     PredictionItem,
@@ -13,8 +14,12 @@ from app.adapters.inbound.api.schemas import (
     PredictResponse,
 )
 from app.adapters.inbound.api.security import AnyUser
-from app.adapters.inbound.api.use_case_ports import ListPredictionsUseCase, PredictRoundUseCase
-from app.domain.entities import FundingRoundInput
+from app.adapters.inbound.api.use_case_ports import (
+    ListPredictionsUseCase,
+    PredictRoundUseCase,
+    ValidatePredictionUseCase,
+)
+from app.domain.entities import FundingRoundInput, Prediction
 
 router = APIRouter(tags=["predictions"])
 AUTH_ERRORS = {401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}}
@@ -25,7 +30,8 @@ AUTH_ERRORS = {401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}}
                         503: {"model": ErrorResponse}})
 def predict(body: PredictRequest, claims: AnyUser,
             predict_round: Annotated[PredictRoundUseCase, Depends(deps.predict_round)]):
-    """Estimate the round amount in USD and store it in the caller's history."""
+    """Estimate the round amount in USD and store it as a new row of `funding_rounds`
+    (AI result filled, real result empty until someone validates it)."""
     outcome = predict_round.execute(claims.user_id, FundingRoundInput(**body.model_dump()))
     estimate = outcome.estimate
     return PredictResponse(
@@ -50,15 +56,31 @@ def list_predictions(
 ):
     """History, newest first: a `user` sees only their own predictions, an `admin` all."""
     result = list_use_case.execute(claims, page=page, size=size)
-    return PredictionPage(
-        items=[
-            PredictionItem(
-                id=p.id, user_id=p.user_id, model_version_id=p.model_version_id,
-                input=PredictRequest(**asdict(p.input)),
-                estimated_amount_usd=p.estimated_amount_usd,
-                estimated_log10=p.estimated_log10, created_at=p.created_at,
-            )
-            for p in result.items
-        ],
-        total=result.total, page=result.page, size=result.size,
+    return PredictionPage(items=[_item(p) for p in result.items],
+                          total=result.total, page=result.page, size=result.size)
+
+
+@router.patch("/predictions/{prediction_id}/actual", response_model=PredictionItem,
+              responses={**AUTH_ERRORS, 404: {"model": ErrorResponse},
+                         422: {"model": ErrorResponse}})
+def fill_actual_amount(
+    body: ActualAmountRequest,
+    claims: AnyUser,
+    validate: Annotated[ValidatePredictionUseCase, Depends(deps.validate_prediction)],
+    prediction_id: Annotated[int, Path(description="id from POST /predict or GET /predictions")],
+):
+    """Store the real amount of a prediction, entered by hand. A `user` fills only their own
+    predictions, an `admin` any. From then on the row is used to retrain."""
+    return _item(validate.execute(claims, prediction_id, body.actual_amount_usd))
+
+
+def _item(p: Prediction) -> PredictionItem:
+    if p.id is None:
+        raise ValueError("a stored prediction always has an id")
+    return PredictionItem(
+        id=p.id, user_id=p.user_id, model_version_id=p.model_version_id,
+        input=PredictRequest(**asdict(p.input)),
+        estimated_amount_usd=p.estimated_amount_usd, estimated_log10=p.estimated_log10,
+        actual_amount_usd=p.actual_amount_usd, validated_at=p.validated_at,
+        created_at=p.created_at,
     )

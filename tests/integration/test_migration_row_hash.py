@@ -37,7 +37,7 @@ def test_upgrade_hashes_existing_rows_and_keeps_only_the_first_copy_hashed():
     engine = create_engine(DATABASE_URL)
     try:
         with engine.begin() as conn:
-            conn.execute(text("TRUNCATE predictions, model_versions, funding_rounds, "
+            conn.execute(text("TRUNCATE model_versions, funding_rounds, "
                               "training_files, users RESTART IDENTITY CASCADE"))
         alembic("downgrade", "0001")
         with engine.begin() as conn:

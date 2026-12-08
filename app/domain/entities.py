@@ -123,28 +123,39 @@ class TrainingFileStatus(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class FundingRoundInput:
-    """What a client sends to POST /predict."""
+    """What a client sends to POST /predict.
+
+    A prediction is stored as a full row of funding_rounds (final exam: one table for CSV
+    rows and predictions), so the round date and the company are required.
+    """
 
     year: int
+    announced_date: date
     founded_year: int
     stage: str
     sector: str
     country: str
+    company_domain: str
     city: str | None = None
     investor_count: int | None = None
     lead_investor: str | None = None
     news_mentions: int | None = None
     news_source: str | None = None
-    company_domain: str | None = None
     prev_rounds: int | None = None
     prev_amount_usd: float | None = None
 
     def __post_init__(self) -> None:
         for name in ("stage", "sector", "country"):
             object.__setattr__(self, name, _clean_required(name, getattr(self, name)))
-        for name in ("city", "lead_investor", "news_source", "company_domain"):
+        for name in ("city", "lead_investor", "news_source"):
             object.__setattr__(self, name, _clean_optional(getattr(self, name)))
-        object.__setattr__(self, "company_domain", normalize_company_domain(self.company_domain))
+        domain = normalize_company_domain(self.company_domain)
+        if domain is None:
+            raise InvalidInputError("company_domain must not be empty")
+        object.__setattr__(self, "company_domain", domain)
+        if self.announced_date.year != self.year:
+            # Same rule as an uploaded CSV row: year is never corrected.
+            raise InvalidInputError("announced_date must be in the same year as year")
         if self.prev_amount_usd is not None and self.prev_amount_usd <= 0:
             raise InvalidInputError("prev_amount_usd must be greater than 0")
         if self.prev_rounds is not None and self.prev_rounds < 0:
@@ -395,13 +406,27 @@ class ModelVersion:
 
 @dataclass(slots=True)
 class Prediction:
+    """A prediction row of funding_rounds: the AI result (`estimated_amount_usd`,
+    `resultado_prediccion`) and, once a person fills it, the real amount
+    (`actual_amount_usd`, `resultado_real`). Only the real amount is ever trained on."""
+
     user_id: int
     model_version_id: int
     input: FundingRoundInput
     estimated_amount_usd: float
     estimated_log10: float
+    actual_amount_usd: float | None = None
+    validated_by: int | None = None
+    validated_at: datetime | None = None
     id: int | None = None
     created_at: datetime | None = None
+
+
+def check_actual_amount(value: float) -> float:
+    """The real amount a person enters for a prediction: a positive, finite USD value."""
+    if not math.isfinite(value) or value <= 0:
+        raise InvalidInputError("actual_amount_usd must be a positive, finite number")
+    return value
 
 
 @dataclass(frozen=True, slots=True)

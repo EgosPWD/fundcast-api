@@ -49,7 +49,7 @@ def session_factory():
 @pytest.fixture(autouse=True)
 def clean_tables(session_factory):
     with session_factory.begin() as session:
-        session.execute(text("TRUNCATE predictions, model_versions, funding_rounds, "
+        session.execute(text("TRUNCATE model_versions, funding_rounds, "
                              "training_files, users RESTART IDENTITY CASCADE"))
 
 
@@ -157,14 +157,22 @@ class TestTrainingFileRepository:
         assert files.get_latest(TrainingFileStatus.LOADED) is None
 
 
+def prediction_input(**overrides) -> FundingRoundInput:
+    from datetime import date
+
+    data = dict(year=2025, announced_date=date(2025, 6, 1), founded_year=2021, stage="Seed",
+                sector="Fintech", country="Chile", company_domain="acme.io")
+    data.update(overrides)
+    return FundingRoundInput(**data)
+
+
 class TestPredictionRepository:
     def test_round_trip_and_filtered_pagination(self, session_factory, users, models):
         predictions = SqlAlchemyPredictionRepository(session_factory)
         ana = users.add(User(email="ana@mail.com", password_hash="h"))
         bob = users.add(User(email="bob@mail.com", password_hash="h"))
         version = models.add(new_version(1, active=True))
-        round_input = FundingRoundInput(year=2025, founded_year=2021, stage="Seed",
-                                        sector="Fintech", country="Chile", prev_amount_usd=1e6)
+        round_input = prediction_input(prev_amount_usd=1e6)
         for user in (ana, bob, ana, ana):
             predictions.add(Prediction(user_id=user.id, model_version_id=version.id,
                                        input=round_input, estimated_amount_usd=1e6,
@@ -188,14 +196,14 @@ class TestPredictionRepository:
         predictions = SqlAlchemyPredictionRepository(session_factory)
         ana = users.add(User(email="ana@mail.com", password_hash="h"))
         version = models.add(new_version(1, active=True))
-        round_input = FundingRoundInput(year=2025, founded_year=2021, stage="Seed",
-                                        sector="Fintech", country="Chile")
+        round_input = prediction_input()
         saved = predictions.add(Prediction(user_id=ana.id, model_version_id=version.id,
                                            input=round_input, estimated_amount_usd=1e6,
                                            estimated_log10=6.0))
         with session_factory.begin() as session:
-            session.execute(text("UPDATE predictions SET input = jsonb_set(input, "
-                                 "'{founded_year}', '2030') WHERE id = :id"), {"id": saved.id})
+            session.execute(text("UPDATE funding_rounds SET prediction_input = jsonb_set("
+                                 "prediction_input, '{founded_year}', '2030') WHERE id = :id"),
+                            {"id": saved.id})
 
         (item,) = predictions.list(user_id=None, page=1, size=10).items
 
@@ -280,3 +288,124 @@ class TestFundingRoundRepository:
         assert repo.history("missing.io", up_to_year=2025) == []
         assert repo.has_company("acme.io") is True
         assert repo.has_company("missing.io") is False
+
+
+class TestSingleTable:
+    """Final exam S3/S5: CSV rows and predictions live in funding_rounds; only real values
+    (CSV rows and human-validated predictions) reach training and company history."""
+
+    @pytest.fixture
+    def setup(self, session_factory, users, models):
+        rounds = SqlAlchemyFundingRoundRepository(session_factory)
+        predictions = SqlAlchemyPredictionRepository(session_factory)
+        ana = users.add(User(email="ana@mail.com", password_hash="h"))
+        version = models.add(new_version(1, active=True))
+        rounds.add_many([funding_round("r1", month=1), funding_round("r2", amount=None,
+                                                                     amount_status="failed_check")])
+
+        def predict(domain="acme.io", estimated=2e6, **extra):
+            return predictions.add(Prediction(
+                user_id=ana.id, model_version_id=version.id,
+                input=prediction_input(company_domain=domain, year=2024,
+                                       announced_date=__import__("datetime").date(2024, 9, 1),
+                                       **extra),
+                estimated_amount_usd=estimated, estimated_log10=6.3))
+
+        return rounds, predictions, predict, ana, session_factory
+
+    def test_concurrent_corrections_keep_each_amount_with_its_validator(self, setup, users):
+        # CodeRabbit #19: without a row lock, set_actual reads validated_by before another
+        # correction commits; the ORM then skips that "unchanged" column and the row ends
+        # with one user's amount and the other user's validated_by.
+        import threading
+        _, predictions, predict, ana, sessions = setup
+        admin = users.add(User(email="admin@mail.com", password_hash="h", role=Role.ADMIN))
+        saved = predict()
+        predictions.set_actual(saved.id, 1000.0, validated_by=ana.id)
+        done = threading.Event()
+
+        def ana_corrects():
+            predictions.set_actual(saved.id, 3000.0, validated_by=ana.id)
+            done.set()
+
+        with sessions.begin() as admin_session:
+            admin_session.execute(text(
+                "UPDATE funding_rounds SET amount_usd = 2000, validated_by = :admin "
+                "WHERE id = :id"), {"admin": admin.id, "id": saved.id})
+            worker = threading.Thread(target=ana_corrects)
+            worker.start()
+            assert not done.wait(1.0)  # waits for the administrator's transaction
+        worker.join(5)
+
+        stored = predictions.get(saved.id)
+        assert done.is_set()
+        assert (stored.actual_amount_usd, stored.validated_by) == (3000.0, ana.id)
+
+    def test_prediction_is_a_new_funding_rounds_row_with_the_ai_result_only(self, setup):
+        rounds, predictions, predict, ana, sessions = setup
+
+        saved = predict()
+
+        with sessions() as session:
+            row = session.execute(text(
+                "SELECT origin, predicted_amount_usd, amount_usd, amount_status, user_id, "
+                "company_domain, announced_date, row_hash FROM funding_rounds WHERE id = :id"),
+                {"id": saved.id}).one()
+            total = session.execute(text("SELECT count(*) FROM funding_rounds")).scalar_one()
+        assert tuple(row)[:6] == ("prediction", 2e6, None, "pending", ana.id, "acme.io")
+        assert row.announced_date.isoformat() == "2024-09-01" and row.row_hash is None
+        assert total == 3
+        csv_rows = {"r1": None, "r2": None}
+        with sessions() as session:
+            for round_id in csv_rows:
+                csv_rows[round_id] = session.execute(text(
+                    "SELECT origin, predicted_amount_usd FROM funding_rounds "
+                    "WHERE round_id = :r"), {"r": round_id}).one()
+        assert all(tuple(r) == ("upload", None) for r in csv_rows.values())
+
+    def test_unvalidated_predictions_never_reach_training_history_or_options(self, setup):
+        rounds, predictions, predict, ana, _ = setup
+        predict(domain="acme.io")
+        predict(domain="ghost.io")
+
+        assert [r.round_id for r in rounds.list_all()] == ["r1", "r2"]
+        assert rounds.count() == 2
+        assert rounds.has_company("ghost.io") is False
+        assert [r.round_id for r in rounds.history("acme.io", 2024)] == ["r1", "r2"]
+
+    def test_validated_prediction_becomes_a_verified_training_row(self, setup):
+        rounds, predictions, predict, ana, _ = setup
+        first = predict(domain="ghost.io")
+        predict(domain="acme.io")
+
+        validated = predictions.set_actual(first.id, 1_750_000.0, validated_by=ana.id)
+
+        assert (validated.actual_amount_usd, validated.validated_by) == (1_750_000.0, ana.id)
+        assert validated.validated_at is not None
+        assert validated.estimated_amount_usd == 2e6
+        assert predictions.get(first.id) == validated
+        training = rounds.list_all()
+        assert [(r.round_id, r.company_domain) for r in training] == [
+            ("r1", "acme.io"), ("r2", "acme.io"), (None, "ghost.io")]
+        assert (training[2].amount_usd, training[2].amount_status) == (1_750_000.0, "verified")
+        assert rounds.has_company("ghost.io") is True
+        assert predictions.get(999) is None
+
+    def test_form_cities_come_only_from_real_rounds(self, setup):
+        rounds, predictions, predict, ana, _ = setup
+        pending = predict(city="Gotham", country="Chile")
+
+        assert ("Gotham", "Chile") not in rounds.city_countries()
+
+        predictions.set_actual(pending.id, 1_000_000.0, validated_by=ana.id)
+
+        assert ("Gotham", "Chile") in rounds.city_countries()
+
+    def test_a_csv_row_is_never_reachable_as_a_prediction(self, setup):
+        rounds, predictions, _, ana, _ = setup
+        csv_row = rounds.list_all()[0]
+
+        assert predictions.get(csv_row.id) is None
+        with pytest.raises(LookupError):
+            predictions.set_actual(csv_row.id, 1.0, validated_by=ana.id)
+        assert rounds.list_all()[0].amount_usd == csv_row.amount_usd

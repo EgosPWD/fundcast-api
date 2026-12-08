@@ -49,4 +49,5 @@ def test_the_markdown_predict_examples_have_known_categories(name):
 
     assert examples, f"{name} has no /predict example"
     for example in examples:
+        PredictRequest.model_validate(example)  # every required field is present
         assert unknown_values(example) == []

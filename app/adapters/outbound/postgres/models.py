@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     Float,
@@ -56,8 +57,18 @@ class TrainingFileRow(Base):
     )
 
 
+# A real round: a CSV row, or a prediction whose real amount a person validated.
+UPLOAD, PREDICTION = "upload", "prediction"
+
+
 class FundingRoundRow(Base):
-    """CSV columns without `news_excerpt` (never stored: it leaks the target)."""
+    """One table for CSV rows and predictions (final exam S3).
+
+    CSV columns without `news_excerpt` (never stored: it leaks the target). `amount_usd`
+    is the real result (`resultado_real`) and `predicted_amount_usd` the AI result
+    (`resultado_prediccion`): a CSV row has only the real one; a prediction has the AI
+    result and gets the real one when a person validates it.
+    """
 
     __tablename__ = "funding_rounds"
     __table_args__ = (
@@ -65,6 +76,15 @@ class FundingRoundRow(Base):
               "announced_date"),
         # hash_fila: the same CSV row is stored once, even without a round_id.
         Index("uq_funding_rounds_row_hash", "row_hash", unique=True),
+        Index("ix_funding_rounds_origin_user_id_created_at", "origin", "user_id",
+              "created_at"),
+        CheckConstraint("origin IN ('upload', 'prediction')", name="ck_funding_rounds_origin"),
+        CheckConstraint(
+            "origin = 'upload' OR (predicted_amount_usd IS NOT NULL AND predicted_log10 IS NOT "
+            "NULL AND user_id IS NOT NULL AND model_version_id IS NOT NULL AND "
+            "prediction_input IS NOT NULL)",
+            name="ck_funding_rounds_prediction_fields",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -88,6 +108,16 @@ class FundingRoundRow(Base):
     fliar_profile_url: Mapped[str | None] = mapped_column(String(2048))
     training_file_id: Mapped[int | None] = mapped_column(ForeignKey("training_files.id"))
     row_hash: Mapped[str | None] = mapped_column(String(64))
+    origin: Mapped[str] = mapped_column(String(16), nullable=False, default=UPLOAD,
+                                        server_default=UPLOAD)
+    predicted_amount_usd: Mapped[float | None] = mapped_column(Float)
+    predicted_log10: Mapped[float | None] = mapped_column(Float)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    model_version_id: Mapped[int | None] = mapped_column(ForeignKey("model_versions.id"))
+    # The request exactly as sent (with prev_rounds / prev_amount_usd), for the history.
+    prediction_input: Mapped[dict[str, Any] | None] = mapped_column(JsonB)
+    validated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -120,21 +150,6 @@ class ModelVersionRow(Base):
     training_file_id: Mapped[int | None] = mapped_column(
         ForeignKey("training_files.id"), nullable=True
     )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now()
-    )
-
-
-class PredictionRow(Base):
-    __tablename__ = "predictions"
-    __table_args__ = (Index("ix_predictions_user_id_created_at", "user_id", "created_at"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
-    model_version_id: Mapped[int] = mapped_column(ForeignKey("model_versions.id"), nullable=False)
-    input: Mapped[dict[str, Any]] = mapped_column(JsonB, nullable=False)
-    estimated_amount_usd: Mapped[float] = mapped_column(Float, nullable=False)
-    estimated_log10: Mapped[float] = mapped_column(Float, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

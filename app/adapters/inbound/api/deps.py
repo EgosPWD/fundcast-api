@@ -8,6 +8,7 @@ from app.adapters.inbound.api.use_case_ports import (
     GetMetricsUseCase,
     GetOptionsUseCase,
     ListPredictionsUseCase,
+    ValidatePredictionUseCase,
     LoginUseCase,
     PredictRoundUseCase,
     RegisterUserUseCase,
@@ -42,6 +43,10 @@ def predict_round(request: Request) -> PredictRoundUseCase:
 
 def list_predictions(request: Request) -> ListPredictionsUseCase:
     return use_cases(request).list_predictions
+
+
+def validate_prediction(request: Request) -> ValidatePredictionUseCase:
+    return use_cases(request).validate_prediction
 
 
 def get_metrics(request: Request) -> GetMetricsUseCase:

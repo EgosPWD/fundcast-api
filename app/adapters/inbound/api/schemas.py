@@ -1,6 +1,6 @@
 """HTTP request and response models (AGENTS.md sections 3 and 6)."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -28,23 +28,33 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
 
 
+# A prediction is stored as a funding_rounds row: these limits match its columns, so a value
+# the table cannot hold is a 422 instead of a failed INSERT.
+_DB_INT = {"ge": -(2**31), "le": 2**31 - 1}
+
+
 class PredictRequest(BaseModel):
     """What the client sends; the API derives the 14 model columns from it.
 
-    Unknown fields (for example `news_excerpt`) are ignored and never stored.
+    The prediction is stored as a new row of `funding_rounds`, so the round date and the
+    company are required. Unknown fields (for example `news_excerpt`) are ignored and
+    never stored.
     """
 
-    year: int = Field(examples=[2025])
-    founded_year: int = Field(examples=[2021])
-    stage: str = Field(examples=["Seed"])
-    sector: str = Field(examples=["Fintech"])
-    country: str = Field(examples=["United States"])
-    city: str | None = Field(default=None, examples=["New York"])
-    investor_count: int | None = Field(default=None, examples=[3])
-    lead_investor: str | None = Field(default=None, examples=["Y Combinator"])
-    news_mentions: int | None = Field(default=None, examples=[2])
-    news_source: str | None = Field(default=None, examples=["techcrunch.com"])
-    company_domain: str | None = Field(default=None, examples=["acme.io"])
+    year: int = Field(examples=[2025], **_DB_INT)
+    announced_date: date = Field(examples=["2025-03-14"],
+                                 description="Round date; its year must equal `year`")
+    founded_year: int = Field(examples=[2021], **_DB_INT)
+    stage: str = Field(examples=["Seed"], max_length=50)
+    sector: str = Field(examples=["Fintech"], max_length=100)
+    country: str = Field(examples=["United States"], max_length=100)
+    company_domain: str = Field(examples=["acme.io"], max_length=255,
+                                description="Company web domain; it links the company history")
+    city: str | None = Field(default=None, examples=["New York"], max_length=100)
+    investor_count: int | None = Field(default=None, examples=[3], **_DB_INT)
+    lead_investor: str | None = Field(default=None, examples=["Y Combinator"], max_length=255)
+    news_mentions: int | None = Field(default=None, examples=[2], **_DB_INT)
+    news_source: str | None = Field(default=None, examples=["techcrunch.com"], max_length=255)
     prev_rounds: int | None = Field(default=None, examples=[1])
     prev_amount_usd: float | None = Field(default=None, examples=[1500000])
 
@@ -72,9 +82,18 @@ class PredictionItem(BaseModel):
     user_id: int
     model_version_id: int
     input: PredictRequest
-    estimated_amount_usd: float
+    estimated_amount_usd: float = Field(description="AI result (`resultado_prediccion`)")
     estimated_log10: float
+    actual_amount_usd: float | None = Field(
+        default=None, description="Real amount entered by a person (`resultado_real`); "
+                                  "only validated predictions are used to retrain")
+    validated_at: datetime | None = None
     created_at: datetime | None = None
+
+
+class ActualAmountRequest(BaseModel):
+    actual_amount_usd: float = Field(examples=[1750000],
+                                     description="Real round amount in USD, greater than 0")
 
 
 class PredictionPage(BaseModel):
