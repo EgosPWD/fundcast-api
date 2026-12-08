@@ -28,6 +28,11 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
 
 
+# A prediction is stored as a funding_rounds row: these limits match its columns, so a value
+# the table cannot hold is a 422 instead of a failed INSERT.
+_DB_INT = {"ge": -(2**31), "le": 2**31 - 1}
+
+
 class PredictRequest(BaseModel):
     """What the client sends; the API derives the 14 model columns from it.
 
@@ -36,20 +41,20 @@ class PredictRequest(BaseModel):
     never stored.
     """
 
-    year: int = Field(examples=[2025])
+    year: int = Field(examples=[2025], **_DB_INT)
     announced_date: date = Field(examples=["2025-03-14"],
                                  description="Round date; its year must equal `year`")
-    founded_year: int = Field(examples=[2021])
-    stage: str = Field(examples=["Seed"])
-    sector: str = Field(examples=["Fintech"])
-    country: str = Field(examples=["United States"])
-    company_domain: str = Field(examples=["acme.io"],
+    founded_year: int = Field(examples=[2021], **_DB_INT)
+    stage: str = Field(examples=["Seed"], max_length=50)
+    sector: str = Field(examples=["Fintech"], max_length=100)
+    country: str = Field(examples=["United States"], max_length=100)
+    company_domain: str = Field(examples=["acme.io"], max_length=255,
                                 description="Company web domain; it links the company history")
-    city: str | None = Field(default=None, examples=["New York"])
-    investor_count: int | None = Field(default=None, examples=[3])
-    lead_investor: str | None = Field(default=None, examples=["Y Combinator"])
-    news_mentions: int | None = Field(default=None, examples=[2])
-    news_source: str | None = Field(default=None, examples=["techcrunch.com"])
+    city: str | None = Field(default=None, examples=["New York"], max_length=100)
+    investor_count: int | None = Field(default=None, examples=[3], **_DB_INT)
+    lead_investor: str | None = Field(default=None, examples=["Y Combinator"], max_length=255)
+    news_mentions: int | None = Field(default=None, examples=[2], **_DB_INT)
+    news_source: str | None = Field(default=None, examples=["techcrunch.com"], max_length=255)
     prev_rounds: int | None = Field(default=None, examples=[1])
     prev_amount_usd: float | None = Field(default=None, examples=[1500000])
 

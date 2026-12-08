@@ -111,6 +111,34 @@ def test_predict_with_a_wrong_type_returns_422(api, user_headers):
     assert "year" in response.json()["detail"]
 
 
+@pytest.mark.parametrize("field, value", [
+    ("sector", "x" * 101), ("country", "x" * 101), ("city", "x" * 101), ("stage", "x" * 51),
+    ("company_domain", "a" * 253 + ".io"), ("lead_investor", "x" * 256),
+    ("news_source", "x" * 256), ("year", 2**31), ("founded_year", -(2**31) - 1),
+    ("investor_count", 2**31), ("news_mentions", 2**31),
+])
+def test_predict_with_a_value_the_table_cannot_store_returns_422(api, user_headers, field,
+                                                                 value):
+    # The prediction is a funding_rounds row: a value over the column limit must be a 422,
+    # not a failed INSERT (500).
+    response = api.client.post("/predict", json={**CONTRACT_EXAMPLE, field: value},
+                               headers=user_headers)
+    history = api.client.get("/predictions", headers=user_headers).json()
+
+    assert response.status_code == 422
+    assert field in response.json()["detail"]
+    assert history["total"] == 0
+
+
+def test_predict_accepts_values_at_the_column_limits(api, user_headers):
+    body = {**CONTRACT_EXAMPLE, "sector": "x" * 100, "city": "y" * 100, "stage": "z" * 50,
+            "lead_investor": "w" * 255, "investor_count": 2**31 - 1}
+
+    response = api.client.post("/predict", json=body, headers=user_headers)
+
+    assert response.status_code == 200
+
+
 def test_predict_without_an_active_model_returns_503(api, user_headers):
     for version in api.models.versions.values():
         version.is_active = False

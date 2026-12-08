@@ -912,6 +912,8 @@
         "properties": {
           "year": {
             "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": -2147483648.0,
             "title": "Year",
             "examples": [
               2025
@@ -928,6 +930,8 @@
           },
           "founded_year": {
             "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": -2147483648.0,
             "title": "Founded Year",
             "examples": [
               2021
@@ -935,6 +939,7 @@
           },
           "stage": {
             "type": "string",
+            "maxLength": 50,
             "title": "Stage",
             "examples": [
               "Seed"
@@ -942,6 +947,7 @@
           },
           "sector": {
             "type": "string",
+            "maxLength": 100,
             "title": "Sector",
             "examples": [
               "Fintech"
@@ -949,6 +955,7 @@
           },
           "country": {
             "type": "string",
+            "maxLength": 100,
             "title": "Country",
             "examples": [
               "United States"
@@ -956,6 +963,7 @@
           },
           "company_domain": {
             "type": "string",
+            "maxLength": 255,
             "title": "Company Domain",
             "description": "Company web domain; it links the company history",
             "examples": [
@@ -965,7 +973,8 @@
           "city": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 100
               },
               {
                 "type": "null"
@@ -979,7 +988,9 @@
           "investor_count": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0
               },
               {
                 "type": "null"
@@ -993,7 +1004,8 @@
           "lead_investor": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 255
               },
               {
                 "type": "null"
@@ -1007,7 +1019,9 @@
           "news_mentions": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 2147483647.0,
+                "minimum": -2147483648.0
               },
               {
                 "type": "null"
@@ -1021,7 +1035,8 @@
           "news_source": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 255
               },
               {
                 "type": "null"
