@@ -313,6 +313,34 @@ class TestSingleTable:
 
         return rounds, predictions, predict, ana, session_factory
 
+    def test_concurrent_corrections_keep_each_amount_with_its_validator(self, setup, users):
+        # CodeRabbit #19: without a row lock, set_actual reads validated_by before another
+        # correction commits; the ORM then skips that "unchanged" column and the row ends
+        # with one user's amount and the other user's validated_by.
+        import threading
+        _, predictions, predict, ana, sessions = setup
+        admin = users.add(User(email="admin@mail.com", password_hash="h", role=Role.ADMIN))
+        saved = predict()
+        predictions.set_actual(saved.id, 1000.0, validated_by=ana.id)
+        done = threading.Event()
+
+        def ana_corrects():
+            predictions.set_actual(saved.id, 3000.0, validated_by=ana.id)
+            done.set()
+
+        with sessions.begin() as admin_session:
+            admin_session.execute(text(
+                "UPDATE funding_rounds SET amount_usd = 2000, validated_by = :admin "
+                "WHERE id = :id"), {"admin": admin.id, "id": saved.id})
+            worker = threading.Thread(target=ana_corrects)
+            worker.start()
+            assert not done.wait(1.0)  # waits for the administrator's transaction
+        worker.join(5)
+
+        stored = predictions.get(saved.id)
+        assert done.is_set()
+        assert (stored.actual_amount_usd, stored.validated_by) == (3000.0, ana.id)
+
     def test_prediction_is_a_new_funding_rounds_row_with_the_ai_result_only(self, setup):
         rounds, predictions, predict, ana, sessions = setup
 

@@ -73,7 +73,9 @@ class SqlAlchemyPredictionRepository:
     def set_actual(self, prediction_id: int, actual_amount_usd: float,
                    validated_by: int) -> Prediction:
         with self._sessions.begin() as session:
-            row = session.get(FundingRoundRow, prediction_id)
+            # Row lock: a concurrent correction waits, so amount and validated_by are
+            # always written together by the same request.
+            row = session.get(FundingRoundRow, prediction_id, with_for_update=True)
             if row is None or row.origin != PREDICTION:
                 raise LookupError(f"prediction {prediction_id} does not exist")
             row.amount_usd = actual_amount_usd
