@@ -46,7 +46,8 @@ def _break_row(row: list[str], header: list[str], kind: int) -> list[str]:
     elif kind == 2:
         broken[column("company_domain")] = ""
     else:  # founded after the round: negative company age
-        broken[column("founded_year")] = str(int(broken[column("year")]) + 1)
+        # int(float(...)) also reads integral decimals such as "2024.0".
+        broken[column("founded_year")] = str(int(float(broken[column("year")])) + 1)
     return broken
 
 

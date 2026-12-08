@@ -60,6 +60,20 @@ def test_each_broken_row_breaks_exactly_one_rule(tmp_path):
     assert int(broken[3]["founded_year"]) == int(broken[3]["year"]) + 1
 
 
+def test_prepare_accepts_years_written_as_integral_decimals(tmp_path):
+    source = tmp_path / "original.csv"
+    with source.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(HEADER)
+        writer.writerows([[f"r{i}", "2024-05-01", "2024.0", f"c{i}.io", "2020.0", "2",
+                           f"Acme, {i}"] for i in range(1_000)])
+
+    paths = demo.prepare(source, tmp_path / "demo")
+
+    broken = [r for r in read_rows(paths["carga_2"]) if r["round_id"].startswith("invalid-")]
+    assert broken[3]["founded_year"] == "2025"
+
+
 def test_multipart_body_carries_the_file_bytes_unchanged():
     content = b"round_id,company_name\r\nr1,\"Acme, Inc\"\n"
 
