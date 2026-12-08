@@ -56,6 +56,9 @@ def _check_columns(df: pd.DataFrame) -> None:
         raise InvalidTrainingFileError(f"missing required columns: {', '.join(missing)}")
 
 
+DB_INT_MIN, DB_INT_MAX = -(2**31), 2**31 - 1
+
+
 def _to_numbers(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
     """Convert the numeric columns; a value that is not a finite number (or not an integer
     in an integer column) makes its row invalid instead of failing the whole file."""
@@ -70,6 +73,8 @@ def _to_numbers(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
         bad |= values.notna() & ~np.isfinite(values)
         if col in INT_COLUMNS:
             bad |= values.notna() & np.isfinite(values) & (values % 1 != 0)
+            # PostgreSQL INTEGER is 32-bit: a larger value would fail the whole insert.
+            bad |= values.notna() & ((values < DB_INT_MIN) | (values > DB_INT_MAX))
         invalid |= bad
         out[col] = values.where(~bad).astype(float)
     return out, invalid
@@ -79,7 +84,10 @@ def _parse_dates(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
     """Parse announced_date row by row: a missing or unreadable date, or a `year` that
     differs from the date's year (never corrected), makes the row invalid."""
     out = df.copy()
-    out["announced_date"] = pd.to_datetime(out["announced_date"], errors="coerce")
+    # An explicit format parses each row on its own: without it pandas infers the format
+    # from the first row and turns valid dates in another format into NaT.
+    out["announced_date"] = pd.to_datetime(out["announced_date"], errors="coerce",
+                                           format="ISO8601")
     invalid = out["announced_date"].isna() | (out["announced_date"].dt.year != out["year"])
     return out, invalid
 
