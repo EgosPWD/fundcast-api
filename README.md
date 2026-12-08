@@ -50,11 +50,14 @@ Requisitos: Docker con Compose v2.
 
 **Qué pasa en el primer arranque:**
 1. Se aplican las migraciones de Alembic.
-2. Si la tabla `funding_rounds` está vacía, se carga el CSV original.
-3. `artifacts/modelo_rondas.joblib` se registra como **versión 1 activa**, así que la API predice desde el inicio.
-4. Se crea el admin del `.env`.
+2. Se crea el admin del `.env`, si no existe.
 
-Cada paso es idempotente: en los arranques siguientes no repite nada.
+La base de datos **empieza vacía**: no se carga ningún CSV ni se registra ningún modelo. El flujo es:
+1. `POST /training-files`: un admin sube un CSV y sus filas se guardan en `funding_rounds`.
+2. `POST /retrain`: entrena leyendo **solo de la base de datos** y crea la **versión 1**, que queda activa.
+3. Desde ahí `POST /predict` y `GET /options` responden. Antes del primer entrenamiento responden 503 (`No active model version`).
+
+`artifacts/modelo_rondas.joblib` es el modelo que produjo el notebook. Queda en el repositorio como referencia para las pruebas de paridad, pero la API no lo usa.
 
 ### Probar desde Swagger
 
@@ -84,22 +87,25 @@ Cada paso es idempotente: en los arranques siguientes no repite nada.
 
 ## Demo del flujo del docente
 
-La secuencia es: subir datos → reentrenar → subir más datos → reentrenar.
+La base empieza vacía y el dataset se carga en tres partes desde la interfaz o con el script: **60 %**, **30 %** y **10 %**, con un entrenamiento después de cada carga.
 
 ```bash
-python scripts/teacher_demo.py prepare            # divide el CSV: 80 % semilla y dos lotes de 10 %
-docker compose down -v                            # ¡borra la base! La semilla solo se carga en una base vacía
-SEED_DATASET_PATH=./data/demo/seed.csv docker compose up -d --build
+python scripts/teacher_demo.py prepare            # escribe data/demo/carga_1.csv, carga_2.csv y carga_3.csv
+docker compose down -v                            # ¡borra la base! La demo empieza con la base vacía
+docker compose up -d --build
 python scripts/teacher_demo.py run                # --url http://localhost:8001 si cambiaste API_PORT
 ```
 
-`prepare` divide el CSV en el orden del archivo. Así cada lote trae rondas reales que la base todavía no tiene. Resultado obtenido:
+`prepare` divide el CSV en el orden del archivo. A `carga_2` y `carga_3` les agrega copias de filas de `carga_1`, que cuentan como duplicadas, y filas rotas, que cuentan como inválidas, para que cada carga muestre los tres contadores. Las filas rotas tienen una fecha ilegible, un `investor_count` que no es número, el `company_domain` vacío o un `founded_year` posterior a `year`. Resultado obtenido:
 
-| Paso | Resultado |
-|---|---|
-| Inicio | v1 activa · R² 0,6153 · MAE_log 0,3504 |
-| Subir el lote 1 (2.023 filas) → reentrenar | v2 **inactiva**: MAE_log 0,3644 > 0,3504 + 0,01; la API sigue con la v1 |
-| Subir el lote 2 (2.022 filas) → reentrenar | v3 **activa** · R² 0,6153 · MAE_log 0,3504, igual que el notebook |
+| Paso | Carga (enviadas → nuevas / duplicadas / inválidas) | Modelo |
+|---|---|---|
+| Inicio | base vacía, sin modelo | `/predict` y `/options` responden 503 |
+| `carga_1.csv` (60 %) → entrenar | 12.136 → 12.136 / 0 / 0 | v1 **activa** · R² 0,6218 · MAE_log 0,3590 |
+| `carga_2.csv` (30 %) → reentrenar | 6.148 → 6.068 / 30 / 50 | v2 **activa** · R² 0,6016 · MAE_log 0,3629 |
+| `carga_3.csv` (10 %) → reentrenar | 2.043 → 2.023 / 10 / 10 | v3 **activa** · R² 0,6153 · MAE_log 0,3504, igual que el notebook |
+
+Al final, `funding_rounds` tiene 20.227 filas: cada fila original una sola vez y en el orden del archivo. Por eso el último entrenamiento ve los mismos datos que el notebook.
 
 ### Cómo funciona `/retrain`
 
@@ -115,11 +121,23 @@ python scripts/teacher_demo.py run                # --url http://localhost:8001 
 - **Columnas obligatorias:** `announced_date`, `year`, `company_domain`, `founded_year`, `stage`, `sector`, `country`, `city`, `lead_investor`, `investor_count`, `news_mentions`, `news_source`, `amount_usd`, `amount_status`.
 - **Opcionales:** `round_id`, `company_name`, `news_url`, `fliar_profile_url`.
 - **Archivo:** extensión `.csv` y como máximo 20 MB.
-- **Si `year` no coincide con el año de `announced_date`:** se rechaza el archivo completo con 422.
-- **Filas que se rechazan:** se cuentan en `rows_rejected`.
+- **El archivo completo se rechaza con 422** solo si no se puede leer o le faltan columnas obligatorias.
+- **Cada fila se revisa por separado** y se cuenta una sola vez en la respuesta:
+
+  | Campo | Qué cuenta | ¿Se guarda? |
+  |---|---|---|
+  | `rows` | filas enviadas | — |
+  | `rows_inserted` | filas nuevas y válidas | sí |
+  | `rows_duplicated` | filas que ya están en la base o que se repiten dentro del mismo archivo | no |
+  | `rows_rejected` | filas inválidas | no |
+
+  Siempre se cumple `rows = rows_inserted + rows_duplicated + rows_rejected`.
+- **Fila inválida:**
+  - `announced_date` vacía o ilegible, o un `year` distinto del año de `announced_date`;
+  - un número que no es número, un entero con decimales o un valor infinito;
   - `founded_year` nulo, o `company_age` negativa (`founded_year` posterior a `year`);
   - `company_domain`, `stage` o `amount_status` vacíos.
-- **Filas que se ignoran:** las que traen un `round_id` que ya existe.
+- **Fila duplicada:** tiene el mismo `round_id` que otra, o el mismo **hash de fila** (`row_hash`, SHA-256 de todos sus valores sin distinguir mayúsculas ni espacios en los extremos).
 - **`news_excerpt`:** contiene el monto escrito (fuga de datos), así que nunca se usa para entrenar y no se guarda en la base de datos. Sí queda en la copia del CSV original que se guarda en `UPLOADS_DIR`, porque esa copia se guarda tal cual. Si no quieres que quede guardado, quita la columna antes de subir el archivo.
 
 ## Desarrollo local (sin Docker)
@@ -146,7 +164,6 @@ uvicorn app.main:app --reload
 | `ARTIFACTS_DIR` | carpeta de los modelos (`./artifacts`) |
 | `UPLOADS_DIR` | copia de los CSV subidos (`./data/uploads`) |
 | `CORS_ORIGINS` | orígenes permitidos, separados por comas |
-| `SEED_DATASET_PATH` | CSV que se carga en una base vacía al arrancar; vacío = no cargar |
 | `API_PORT` | puerto del host en docker compose (8000 por defecto) |
 
 `.env` nunca va en git.

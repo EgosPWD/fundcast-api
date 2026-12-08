@@ -25,20 +25,12 @@ class Settings(BaseSettings):
     artifacts_dir: str = "./artifacts"
     uploads_dir: str = "./data/uploads"
     cors_origins: Annotated[list[str], NoDecode] = []
-    seed_dataset_path: str | None = None
 
     @field_validator("cors_origins", mode="before")
     @classmethod
     def _split_origins(cls, value: object) -> object:
         if isinstance(value, str):
             return [origin.strip() for origin in value.split(",") if origin.strip()]
-        return value
-
-    @field_validator("seed_dataset_path", mode="before")
-    @classmethod
-    def _empty_path_is_none(cls, value: object) -> object:
-        if isinstance(value, str) and not value.strip():
-            return None
         return value
 
     @field_validator("jwt_secret")

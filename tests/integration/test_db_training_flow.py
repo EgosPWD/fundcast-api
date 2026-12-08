@@ -1,6 +1,6 @@
 """Training from domain rounds (the funding_rounds path) reproduces the notebook.
 
-The original CSV goes through CsvRoundsParser, exactly as SeedFundingRounds loads it,
+The original CSV goes through CsvRoundsParser, exactly as POST /training-files loads it,
 and then through SklearnTrainer.train, as RetrainModel calls it (AGENTS.md section 4).
 """
 

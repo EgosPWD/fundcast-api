@@ -16,9 +16,11 @@ class TrainingDataParser(Protocol):
     def parse(self, path: str) -> ParsedRounds:
         """Read a training CSV as data only (never executes its content).
 
-        Raises InvalidTrainingFileError (HTTP 422) for an unreadable file, missing
-        required columns or any row whose year differs from its announced_date year.
-        Rows with a null founded_year or a negative company age are rejected (counted,
-        not returned). `news_excerpt` is dropped: it is never stored.
+        Raises InvalidTrainingFileError (HTTP 422) only for an unreadable file or missing
+        required columns. Invalid rows are rejected one by one (counted, not returned): a
+        missing or unreadable announced_date, a year that differs from it, a non-numeric,
+        non-integer or non-finite number, a null founded_year, a negative company age or a
+        missing company_domain / stage / amount_status. `news_excerpt` is dropped: it is
+        never stored.
         """
         ...

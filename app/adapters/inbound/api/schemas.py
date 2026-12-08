@@ -109,11 +109,15 @@ class MetricsResponse(BaseModel):
 
 
 class TrainingFileResponse(BaseModel):
+    """Every row sent is counted once: rows = rows_inserted + rows_duplicated + rows_rejected."""
+
     id: int
     filename: str
-    rows: int
-    rows_inserted: int
-    rows_rejected: int
+    rows: int = Field(description="Rows sent in the file")
+    rows_inserted: int = Field(description="New, valid rows stored in funding_rounds")
+    rows_duplicated: int = Field(
+        description="Valid rows not stored: already in funding_rounds or repeated in the file")
+    rows_rejected: int = Field(description="Invalid rows, not stored")
     status: str
 
 

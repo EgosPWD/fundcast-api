@@ -8,7 +8,8 @@ from app.domain.entities import TrainingFile, TrainingFileStatus
 def _to_domain(row: TrainingFileRow) -> TrainingFile:
     return TrainingFile(filename=row.filename, stored_path=row.stored_path, rows=row.rows,
                         uploaded_by=row.uploaded_by, status=TrainingFileStatus(row.status),
-                        rows_inserted=row.rows_inserted, rows_rejected=row.rows_rejected,
+                        rows_inserted=row.rows_inserted, rows_duplicated=row.rows_duplicated,
+                        rows_rejected=row.rows_rejected,
                         id=row.id, created_at=row.created_at)
 
 
@@ -23,6 +24,7 @@ class SqlAlchemyTrainingFileRepository:
                                   uploaded_by=training_file.uploaded_by,
                                   status=training_file.status.value,
                                   rows_inserted=training_file.rows_inserted,
+                                  rows_duplicated=training_file.rows_duplicated,
                                   rows_rejected=training_file.rows_rejected)
             session.add(row)
             session.flush()
@@ -43,11 +45,17 @@ class SqlAlchemyTrainingFileRepository:
             return _to_domain(row) if row else None
 
     def update_status(
-        self, training_file_id: int, status: TrainingFileStatus, rows_inserted: int | None = None
+        self,
+        training_file_id: int,
+        status: TrainingFileStatus,
+        rows_inserted: int | None = None,
+        rows_duplicated: int | None = None,
     ) -> None:
         values: dict[str, object] = {"status": status.value}
         if rows_inserted is not None:
             values["rows_inserted"] = rows_inserted
+        if rows_duplicated is not None:
+            values["rows_duplicated"] = rows_duplicated
         with self._sessions.begin() as session:
             session.execute(update(TrainingFileRow)
                             .where(TrainingFileRow.id == training_file_id)

@@ -143,15 +143,17 @@ class TestTrainingFileRepository:
         files.add(TrainingFile(filename="b.csv", stored_path="up/b.csv", rows=2,
                                uploaded_by=admin.id, status=TrainingFileStatus.FAILED))
 
-        files.update_status(loaded.id, TrainingFileStatus.LOADED, rows_inserted=4)
+        files.update_status(loaded.id, TrainingFileStatus.LOADED, rows_inserted=3,
+                            rows_duplicated=1)
 
         stored = files.get_by_id(loaded.id)
-        assert (stored.status, stored.rows, stored.rows_inserted, stored.rows_rejected) == (
-            TrainingFileStatus.LOADED, 5, 4, 1)
+        assert (stored.status, stored.rows, stored.rows_inserted, stored.rows_duplicated,
+                stored.rows_rejected) == (TrainingFileStatus.LOADED, 5, 3, 1, 1)
         assert files.get_latest(TrainingFileStatus.LOADED).id == loaded.id
         assert files.get_latest().id == loaded.id + 1
         files.update_status(loaded.id, TrainingFileStatus.FAILED)
-        assert files.get_by_id(loaded.id).rows_inserted == 4
+        kept = files.get_by_id(loaded.id)
+        assert (kept.rows_inserted, kept.rows_duplicated) == (3, 1)
         assert files.get_latest(TrainingFileStatus.LOADED) is None
 
 
@@ -230,14 +232,25 @@ class TestFundingRoundRepository:
                  funding_round("r2", lead_investor="YC", news_source="TechCrunch")]
 
         assert repo.add_many(first) == 4
-        assert repo.add_many([funding_round("r1"), funding_round("r4"), funding_round(None)]) == 2
+        assert repo.add_many([funding_round("r1"), funding_round("r4"), funding_round(None),
+                              funding_round(None, amount=2_000_000.0)]) == 2
         rows = repo.list_all()
 
         assert repo.count() == 6
         assert [r.round_id for r in rows] == ["r3", "r1", None, "r2", "r4", None]
+        assert rows[5].amount_usd == 2_000_000.0
         assert [r.id for r in rows] == sorted(r.id for r in rows)
         assert rows[3].lead_investor == "YC" and rows[3].news_source == "TechCrunch"
         assert rows[0].announced_date.year == 2024
+
+    def test_add_many_skips_rows_repeated_inside_the_same_batch(self, session_factory):
+        repo = SqlAlchemyFundingRoundRepository(session_factory)
+
+        inserted = repo.add_many([funding_round(None), funding_round("r1"), funding_round(None),
+                                  funding_round("r1", amount=5.0)])
+
+        assert inserted == 2
+        assert [r.round_id for r in repo.list_all()] == [None, "r1"]
 
     def test_add_many_inserts_large_batches(self, session_factory):
         repo = SqlAlchemyFundingRoundRepository(session_factory)

@@ -1,5 +1,7 @@
 """Domain entities and business rules. Standard library only (AGENTS.md section 5)."""
 
+import hashlib
+import json
 import math
 import re
 from collections.abc import Mapping, Sequence
@@ -262,6 +264,7 @@ class TrainingFile:
     # reported as loaded before its rows reach funding_rounds.
     status: TrainingFileStatus
     rows_inserted: int = 0
+    rows_duplicated: int = 0
     rows_rejected: int = 0
     id: int | None = None
     created_at: datetime | None = None
@@ -293,6 +296,23 @@ class FundingRound:
     training_file_id: int | None = None
     id: int | None = None
     created_at: datetime | None = None
+
+    def row_hash(self) -> str:
+        """SHA-256 of the CSV values (`hash_fila`): two rows with the same content are the
+        same row. Case and surrounding spaces are ignored; storage metadata is not hashed."""
+        values = [getattr(self, name) for name in ROW_HASH_FIELDS]
+        # JSON keeps field boundaries: ("a|b", "c") and ("a", "b|c") stay different.
+        base = json.dumps([None if v is None else str(v).strip().lower() for v in values],
+                          ensure_ascii=False)
+        return hashlib.sha256(base.encode("utf-8")).hexdigest()
+
+
+# CSV columns that identify a stored row (every FundingRound field except storage metadata).
+ROW_HASH_FIELDS: tuple[str, ...] = (
+    "round_id", "announced_date", "year", "company_name", "company_domain", "country", "city",
+    "sector", "founded_year", "stage", "amount_usd", "amount_status", "lead_investor",
+    "investor_count", "news_mentions", "news_source", "news_url", "fliar_profile_url",
+)
 
 
 @dataclass(frozen=True, slots=True)

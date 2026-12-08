@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.adapters.outbound.postgres.models import FundingRoundRow
 from app.domain.entities import FundingRound
 
-# 20 columns per row; chunks keep each INSERT far below PostgreSQL's 65,535 parameter limit.
+# 21 columns per row; chunks keep each INSERT far below PostgreSQL's 65,535 parameter limit.
 CHUNK_SIZE = 1_000
 _STORED_FIELDS = tuple(
     name for name in FundingRound.__dataclass_fields__ if name not in ("id", "created_at")
@@ -28,14 +28,17 @@ class SqlAlchemyFundingRoundRepository:
         with self._sessions.begin() as session:
             for start in range(0, len(rounds), CHUNK_SIZE):
                 values = [
-                    {k: v for k, v in asdict(r).items() if k in _STORED_FIELDS}
+                    {**{k: v for k, v in asdict(r).items() if k in _STORED_FIELDS},
+                     "row_hash": r.row_hash()}
                     for r in rounds[start : start + CHUNK_SIZE]
                 ]
                 # Ids follow the VALUES order, so list_all() keeps the file order.
+                # No conflict target: a repeated round_id or row_hash (stored or earlier in
+                # the same statement) is skipped and not returned.
                 statement = (
                     insert(FundingRoundRow)
                     .values(values)
-                    .on_conflict_do_nothing(index_elements=["round_id"])
+                    .on_conflict_do_nothing()
                     .returning(FundingRoundRow.id)
                 )
                 inserted += len(session.execute(statement).all())

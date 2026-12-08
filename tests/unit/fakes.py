@@ -9,7 +9,6 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
-from app.application.ports.model_inspector import ArtifactMetadata
 from app.application.ports.token_service import TokenClaims
 from app.application.ports.trainer import TrainingResult
 from app.application.ports.training_data_parser import ParsedRounds
@@ -104,12 +103,18 @@ class InMemoryTrainingFileRepository:
         return replace(latest) if latest else None
 
     def update_status(
-        self, training_file_id: int, status: TrainingFileStatus, rows_inserted: int | None = None
+        self,
+        training_file_id: int,
+        status: TrainingFileStatus,
+        rows_inserted: int | None = None,
+        rows_duplicated: int | None = None,
     ) -> None:
         stored = self.files[training_file_id]
         stored.status = status
         if rows_inserted is not None:
             stored.rows_inserted = rows_inserted
+        if rows_duplicated is not None:
+            stored.rows_duplicated = rows_duplicated
 
 
 class InMemoryFundingRoundRepository:
@@ -118,14 +123,17 @@ class InMemoryFundingRoundRepository:
         self.add_many(list(rounds or []))
 
     def add_many(self, rounds: list[FundingRound]) -> int:
-        """Like the database: ids follow the given order; a repeated round_id is skipped."""
+        """Like the database: ids follow the given order; a repeated round_id or row hash
+        is skipped."""
         known = {r.round_id for r in self.rounds if r.round_id is not None}
+        hashes = {r.row_hash() for r in self.rounds}
         inserted = 0
         for r in rounds:
-            if r.round_id is not None and r.round_id in known:
+            if (r.round_id is not None and r.round_id in known) or r.row_hash() in hashes:
                 continue
             if r.round_id is not None:
                 known.add(r.round_id)
+            hashes.add(r.row_hash())
             self.rounds.append(replace(r, id=len(self.rounds) + 1, created_at=NOW))
             inserted += 1
         return inserted
@@ -248,17 +256,3 @@ class FakeRetrainLock:
     def release(self) -> None:
         self.taken = False
         self.released += 1
-
-
-class FakeInspector:
-    def __init__(self, metrics: ModelMetrics | None = None, fail: Exception | None = None):
-        self.metrics = metrics or ModelMetrics(mae_log=0.35, r2=0.62, rmse_log=0.49,
-                                               mdape=0.52, coverage=0.48)
-        self.fail = fail
-        self.calls: list[str] = []
-
-    def read_metadata(self, artifact_path: str) -> ArtifactMetadata:
-        self.calls.append(artifact_path)
-        if self.fail:
-            raise self.fail
-        return ArtifactMetadata(metrics=self.metrics, params={"model__max_iter": 400})

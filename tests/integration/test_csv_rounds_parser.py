@@ -91,16 +91,23 @@ def test_missing_required_columns_are_named(tmp_path):
         CsvRoundsParser().parse(write(tmp_path, header))
 
 
-def test_any_year_mismatch_rejects_the_whole_file(tmp_path):
-    bad = ROW_B.replace("2024-06-15,2024", "2023-06-15,2024")
-    with pytest.raises(InvalidTrainingFileError, match="1 row"):
-        CsvRoundsParser().parse(write(tmp_path, HEADER, ROW_A, bad))
+def test_year_mismatch_rejects_only_that_row(tmp_path):
+    bad = ROW_B.replace("2024-06-15,2024", "2023-06-15,2024").replace("r2", "r3")
+
+    parsed = CsvRoundsParser().parse(write(tmp_path, HEADER, ROW_A, bad, ROW_B))
+
+    assert parsed.rejected == 1
+    assert [r.round_id for r in parsed.rounds] == ["r1", "r2"]
 
 
-def test_unparseable_date_rejects_the_whole_file(tmp_path):
-    bad = ROW_B.replace("2024-06-15", "not-a-date")
-    with pytest.raises(InvalidTrainingFileError):
-        CsvRoundsParser().parse(write(tmp_path, HEADER, bad))
+@pytest.mark.parametrize("value", ["not-a-date", ""])
+def test_unparseable_or_missing_date_rejects_only_that_row(tmp_path, value):
+    bad = ROW_B.replace("2024-06-15", value).replace("r2", "r3")
+
+    parsed = CsvRoundsParser().parse(write(tmp_path, HEADER, ROW_A, bad))
+
+    assert parsed.rejected == 1
+    assert [r.round_id for r in parsed.rounds] == ["r1"]
 
 
 def test_rows_with_null_founded_year_or_negative_age_are_rejected(tmp_path):
@@ -138,9 +145,14 @@ def test_unreadable_csv_is_an_invalid_training_file(tmp_path, content):
         CsvRoundsParser().parse(str(path))
 
 
-def test_non_numeric_value_in_a_numeric_column_is_an_invalid_training_file(tmp_path):
-    with pytest.raises(InvalidTrainingFileError, match="investor_count"):
-        CsvRoundsParser().parse(write(tmp_path, HEADER, ROW_B.replace(",1,0,", ",many,0,")))
+@pytest.mark.parametrize("investor_count", ["many", "2.5"])
+def test_non_numeric_or_non_integer_value_rejects_only_that_row(tmp_path, investor_count):
+    bad = ROW_B.replace(",1,0,", f",{investor_count},0,").replace("r2", "r3")
+
+    parsed = CsvRoundsParser().parse(write(tmp_path, HEADER, ROW_A, bad))
+
+    assert parsed.rejected == 1
+    assert [r.round_id for r in parsed.rounds] == ["r1"]
 
 
 def test_header_only_file_has_no_rounds(tmp_path):
@@ -168,9 +180,41 @@ def test_null_tokens_keep_meaning_null_in_other_columns(tmp_path):
 
 
 @pytest.mark.parametrize("amount", ["inf", "-inf", "Infinity"])
-def test_infinite_amount_is_an_invalid_training_file(tmp_path, amount):
+def test_infinite_amount_rejects_only_that_row(tmp_path, amount):
     """CodeRabbit review of PR #8: an infinite amount would poison every later retrain."""
     row = ROW_A.replace("1500000", amount)
 
-    with pytest.raises(InvalidTrainingFileError, match="amount_usd"):
-        CsvRoundsParser().parse(write(tmp_path, HEADER, row))
+    parsed = CsvRoundsParser().parse(write(tmp_path, HEADER, row, ROW_B))
+
+    assert parsed.rejected == 1
+    assert [r.round_id for r in parsed.rounds] == ["r2"]
+
+
+@pytest.mark.parametrize("investor_count", ["2147483648", "-2147483649", "99999999999"])
+def test_integer_outside_the_database_range_rejects_only_that_row(tmp_path, investor_count):
+    # PostgreSQL INTEGER is 32-bit: an out-of-range value must not fail the whole insert.
+    bad = ROW_B.replace(",1,0,", f",{investor_count},0,").replace("r2", "r3")
+
+    parsed = CsvRoundsParser().parse(write(tmp_path, HEADER, ROW_A, bad))
+
+    assert parsed.rejected == 1
+    assert [r.round_id for r in parsed.rounds] == ["r1"]
+
+
+def test_largest_database_integer_is_accepted(tmp_path):
+    row = ROW_B.replace(",1,0,", ",2147483647,0,")
+
+    parsed = CsvRoundsParser().parse(write(tmp_path, HEADER, row))
+
+    assert parsed.rejected == 0
+    assert parsed.rounds[0].investor_count == 2147483647
+
+
+def test_a_first_row_in_another_date_format_does_not_reject_the_iso_rows(tmp_path):
+    us_date = ROW_B.replace("2024-06-15", "06/15/2024").replace("r2", "r0")
+
+    parsed = CsvRoundsParser().parse(write(tmp_path, HEADER, us_date, ROW_A, ROW_B))
+
+    assert parsed.rejected == 1
+    assert [r.round_id for r in parsed.rounds] == ["r1", "r2"]
+    assert parsed.rounds[1].announced_date == date(2024, 6, 15)

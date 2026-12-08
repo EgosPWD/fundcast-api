@@ -5,7 +5,8 @@ from app.domain.entities import FundingRound
 
 class FundingRoundRepository(Protocol):
     def add_many(self, rounds: list[FundingRound]) -> int:
-        """Insert in the given order, skipping rows whose round_id already exists.
+        """Insert in the given order, skipping duplicates: a row whose round_id or row hash
+        (`FundingRound.row_hash`) is already stored or appears earlier in `rounds`.
 
         Returns how many rows were inserted.
         """
