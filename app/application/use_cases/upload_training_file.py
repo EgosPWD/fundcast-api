@@ -9,8 +9,12 @@ from app.domain.errors import InvalidTrainingFileError
 
 
 class UploadTrainingFile:
-    """Validate extension and size, store the CSV, parse it and insert its rows into
-    funding_rounds (AGENTS.md section 6)."""
+    """Validate extension and size, store the CSV, parse it and insert its new rows into
+    funding_rounds (AGENTS.md section 6).
+
+    Every row of the file is counted once: inserted (new and valid), duplicated (already
+    stored or repeated in the file) or rejected (invalid).
+    """
 
     def __init__(
         self,
@@ -53,5 +57,8 @@ class UploadTrainingFile:
         inserted = self._rounds.add_many(
             [replace(r, training_file_id=registered.id) for r in parsed.rounds]
         )
-        self._files.update_status(registered.id, TrainingFileStatus.LOADED, rows_inserted=inserted)
-        return replace(registered, status=TrainingFileStatus.LOADED, rows_inserted=inserted)
+        duplicated = len(parsed.rounds) - inserted
+        self._files.update_status(registered.id, TrainingFileStatus.LOADED,
+                                  rows_inserted=inserted, rows_duplicated=duplicated)
+        return replace(registered, status=TrainingFileStatus.LOADED, rows_inserted=inserted,
+                       rows_duplicated=duplicated)

@@ -66,7 +66,7 @@ class StubUploadTrainingFile:
             raise self.error
         return TrainingFile(filename=filename, stored_path="/srv/uploads/abc.csv", rows=10,
                             uploaded_by=uploader_id, status=TrainingFileStatus.LOADED,
-                            rows_inserted=8, rows_rejected=2, id=1)
+                            rows_inserted=5, rows_duplicated=3, rows_rejected=2, id=1)
 
 
 @dataclass

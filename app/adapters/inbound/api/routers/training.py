@@ -26,7 +26,9 @@ def upload_training_file(
     upload_use_case: Annotated[UploadTrainingFileUseCase, Depends(deps.upload_training_file)],
     file: Annotated[UploadFile, File(description="CSV with the columns of AGENTS.md section 13")],
 ):
-    """Validate a CSV and insert its rows into funding_rounds."""
+    """Validate a CSV row by row and insert only its new, valid rows into funding_rounds.
+
+    The response counts the rows sent, inserted, duplicated and rejected (invalid)."""
     filename = file.filename or ""
     if not filename.lower().endswith(".csv"):
         raise InvalidTrainingFileError("file must have a .csv extension")
@@ -37,6 +39,7 @@ def upload_training_file(
     loaded = upload_use_case.execute(claims.user_id, filename, content)
     return TrainingFileResponse(id=loaded.id, filename=loaded.filename, rows=loaded.rows,
                                 rows_inserted=loaded.rows_inserted,
+                                rows_duplicated=loaded.rows_duplicated,
                                 rows_rejected=loaded.rows_rejected, status=str(loaded.status))
 
 

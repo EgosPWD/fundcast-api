@@ -5,7 +5,6 @@ import pytest
 from app.application.ports.token_service import TokenClaims
 from app.application.ports.training_data_parser import ParsedRounds
 from app.application.use_cases.ensure_admin import EnsureAdmin
-from app.application.use_cases.ensure_baseline_model import EnsureBaselineModel
 from app.application.use_cases.get_metrics import GetMetrics
 from app.application.use_cases.get_options import GetOptions
 from app.application.use_cases.list_predictions import ListPredictions
@@ -13,7 +12,6 @@ from app.application.use_cases.login import Login
 from app.application.use_cases.predict_round import PredictRound
 from app.application.use_cases.register_user import RegisterUser
 from app.application.use_cases.retrain_model import RetrainModel
-from app.application.use_cases.seed_funding_rounds import SeedFundingRounds
 from app.application.use_cases.upload_training_file import UploadTrainingFile
 from app.domain.entities import (
     CategoryWarning,
@@ -41,7 +39,6 @@ from app.domain.errors import (
 )
 from tests.unit.fakes import (
     FakeFileStorage,
-    FakeInspector,
     FakePasswordHasher,
     FakePredictor,
     FakeRetrainLock,
@@ -382,7 +379,7 @@ class TestUploadTrainingFile:
         assert training_file.id == 1
         assert training_file.status is TrainingFileStatus.LOADED
         assert (training_file.rows, training_file.rows_inserted,
-                training_file.rows_rejected) == (5, 3, 2)
+                training_file.rows_duplicated, training_file.rows_rejected) == (5, 3, 0, 2)
         assert training_file.uploaded_by == 99
         assert training_file.filename == "rounds.CSV"
         assert self.storage.files[training_file.stored_path] == b"a,b\n1,2\n"
@@ -394,15 +391,32 @@ class TestUploadTrainingFile:
         assert {r.training_file_id for r in new_rows} == {training_file.id}
         assert self.rounds.list_all()[0].training_file_id is None
 
-    def test_duplicate_round_ids_are_ignored_and_not_counted_as_inserted(self):
+    def test_duplicated_rows_are_counted_and_not_inserted(self):
+        # "old" is already stored; the two id-less rows are identical, so the second one
+        # repeats the first inside the same file.
         self.parser.parsed = parsed("old", "a", None, None)
 
         training_file = self.upload.execute(99, "rounds.csv", b"x")
 
         assert training_file.status is TrainingFileStatus.LOADED
         assert (training_file.rows, training_file.rows_inserted,
-                training_file.rows_rejected) == (4, 3, 0)
-        assert [r.round_id for r in self.rounds.list_all()] == ["old", "a", None, None]
+                training_file.rows_duplicated, training_file.rows_rejected) == (4, 2, 2, 0)
+        assert [r.round_id for r in self.rounds.list_all()] == ["old", "a", None]
+        assert self.files.get_by_id(training_file.id) == training_file
+
+    def test_teacher_example_counts_sent_loaded_duplicated_and_invalid_rows(self):
+        """5 stored rows + a file of 20: 5 invalid, 3 duplicated, 12 new -> 17 rows."""
+        self.rounds = InMemoryFundingRoundRepository(
+            [funding_round(f"s{i}") for i in range(5)])
+        self.upload = UploadTrainingFile(self.storage, self.parser, self.files, self.rounds)
+        self.parser.parsed = parsed(*[f"n{i}" for i in range(12)], "s0", "s1", "n0",
+                                    rejected=5)
+
+        training_file = self.upload.execute(99, "second.csv", b"x")
+
+        assert (training_file.rows, training_file.rows_inserted,
+                training_file.rows_duplicated, training_file.rows_rejected) == (20, 12, 3, 5)
+        assert self.rounds.count() == 17
 
     @pytest.mark.parametrize("filename", ["rounds.txt", "rounds.csv.exe", "rounds", ""])
     def test_non_csv_extension_is_rejected_before_storing(self, filename):
@@ -569,63 +583,34 @@ class TestRetrainModel:
         assert self.lock.taken is False
 
 
-class TestSeedFundingRounds:
-    def test_loads_the_original_csv_into_an_empty_table(self, tmp_path):
-        dataset = tmp_path / "original.csv"
-        dataset.write_text("x")
-        rounds, parser = InMemoryFundingRoundRepository(), FakeTrainingDataParser(parsed("a", "b"))
+def test_teacher_flow_from_an_empty_database():
+    """Empty DB -> upload -> first training -> upload more -> retrain (final exam, S1-S2).
 
-        inserted = SeedFundingRounds(rounds, parser).execute(str(dataset))
-
-        assert inserted == 2
-        assert parser.calls == [str(dataset)]
-        assert [r.round_id for r in rounds.list_all()] == ["a", "b"]
-        assert {r.training_file_id for r in rounds.list_all()} == {None}
-
-    def test_does_nothing_if_the_table_has_rows(self, tmp_path):
-        dataset = tmp_path / "original.csv"
-        dataset.write_text("x")
-        rounds = InMemoryFundingRoundRepository([funding_round("old")])
-        parser = FakeTrainingDataParser(parsed("a"))
-
-        assert SeedFundingRounds(rounds, parser).execute(str(dataset)) == 0
-        assert parser.calls == []
-        assert rounds.count() == 1
-
-    @pytest.mark.parametrize("dataset_path", [None, "", "data/does-not-exist.csv"])
-    def test_does_nothing_without_an_existing_path(self, dataset_path):
-        rounds, parser = InMemoryFundingRoundRepository(), FakeTrainingDataParser(parsed("a"))
-
-        assert SeedFundingRounds(rounds, parser).execute(dataset_path) == 0
-        assert parser.calls == []
-        assert rounds.count() == 0
-
-
-def test_teacher_flow_seed_retrain_upload_retrain(tmp_path):
-    """Upload data -> retrain -> upload more -> retrain (AGENTS.md section 12, step 9)."""
-    dataset = tmp_path / "original.csv"
-    dataset.write_text("x")
+    Nothing is seeded and no model exists until the first retrain reads funding_rounds.
+    """
     rounds, files = InMemoryFundingRoundRepository(), InMemoryTrainingFileRepository()
     models, trainer = InMemoryModelVersionRepository(), FakeTrainer(mae_log=0.35)
-    add_active_model(models)
     retrain = RetrainModel(rounds, files, models, trainer, FakeRetrainLock(),
                            artifacts_dir="artifacts", params={"p": 1})
+    assert (rounds.count(), models.get_active()) == (0, None)
 
-    seeded = SeedFundingRounds(rounds, FakeTrainingDataParser(parsed("o1", "o2"))).execute(
-        str(dataset))
+    first_upload = UploadTrainingFile(FakeFileStorage(), FakeTrainingDataParser(
+        parsed("o1", "o2")), files, rounds).execute(99, "first.csv", b"x")
     first = retrain.execute()
-    upload = UploadTrainingFile(FakeFileStorage(), FakeTrainingDataParser(parsed("u1", "o1")),
-                                files, rounds).execute(99, "more.csv", b"x")
+    second_upload = UploadTrainingFile(FakeFileStorage(), FakeTrainingDataParser(
+        parsed("u1", "o1", rejected=1)), files, rounds).execute(99, "more.csv", b"x")
     second = retrain.execute()
 
-    assert seeded == 2
-    assert (upload.rows, upload.rows_inserted) == (2, 1)
-    assert (first.model_version.version, second.model_version.version) == (2, 3)
+    assert (first_upload.rows, first_upload.rows_inserted) == (2, 2)
+    assert (second_upload.rows, second_upload.rows_inserted, second_upload.rows_duplicated,
+            second_upload.rows_rejected) == (3, 1, 1, 1)
+    assert (first.model_version.version, second.model_version.version) == (1, 2)
+    assert first.activated is True
     assert [[r.round_id for r in call[0]] for call in trainer.train_calls] == [
         ["o1", "o2"], ["o1", "o2", "u1"]]
-    assert first.model_version.training_file_id is None
-    assert second.model_version.training_file_id == upload.id
-    assert models.get_active().version == 3
+    assert first.model_version.training_file_id == first_upload.id
+    assert second.model_version.training_file_id == second_upload.id
+    assert models.get_active().version == 2
 
 
 def test_register_user_rejects_admin_escalation_by_design():
@@ -655,40 +640,3 @@ def test_training_file_status_has_no_default():
     with pytest.raises(TypeError):
         TrainingFile(filename="a.csv", stored_path="up/a.csv", rows=1, uploaded_by=1)
 
-
-class TestEnsureBaselineModel:
-    def test_registers_baseline_as_active_version_1_once(self):
-        models, inspector = InMemoryModelVersionRepository(), FakeInspector(metrics())
-        ensure = EnsureBaselineModel(models, inspector)
-
-        created = ensure.execute("artifacts/modelo_rondas.joblib", n_train=12_758, n_test=3_190)
-        again = ensure.execute("artifacts/modelo_rondas.joblib", n_train=12_758, n_test=3_190)
-
-        assert again is None
-        assert inspector.calls == ["artifacts/modelo_rondas.joblib"]
-        assert models.get_active() == created
-        assert (created.version, created.n_train, created.n_test) == (1, 12_758, 3_190)
-        assert created.params == {"model__max_iter": 400}
-        assert created.training_file_id is None
-
-    def test_baseline_stored_metrics_drive_the_first_retrain_activation(self):
-        models = InMemoryModelVersionRepository()
-        EnsureBaselineModel(models, FakeInspector(metrics(mae_log=0.3504))).execute(
-            "artifacts/modelo_rondas.joblib", n_train=12_758, n_test=3_190)
-        retrain = RetrainModel(InMemoryFundingRoundRepository([funding_round()]),
-                               InMemoryTrainingFileRepository(), models,
-                               FakeTrainer(mae_log=0.3605), FakeRetrainLock(),
-                               artifacts_dir="artifacts", params={})
-
-        outcome = retrain.execute()
-
-        assert outcome.activated is False
-        assert models.get_active().version == 1
-
-    def test_unreadable_artifact_registers_nothing(self):
-        models = InMemoryModelVersionRepository()
-
-        with pytest.raises(ModelNotAvailableError):
-            EnsureBaselineModel(models, FakeInspector(fail=ModelNotAvailableError("x"))).execute(
-                "artifacts/missing.joblib", n_train=1, n_test=1)
-        assert models.list_all() == []

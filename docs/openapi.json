@@ -400,7 +400,7 @@
           "training"
         ],
         "summary": "Upload Training File",
-        "description": "Validate a CSV and insert its rows into funding_rounds.",
+        "description": "Validate a CSV row by row and insert only its new, valid rows into funding_rounds.\n\nThe response counts the rows sent, inserted, duplicated and rejected (invalid).",
         "operationId": "upload_training_file_training_files_post",
         "requestBody": {
           "content": {
@@ -535,6 +535,7 @@
         "properties": {
           "file": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "description": "CSV with the columns of AGENTS.md section 13"
@@ -1194,15 +1195,23 @@
           },
           "rows": {
             "type": "integer",
-            "title": "Rows"
+            "title": "Rows",
+            "description": "Rows sent in the file"
           },
           "rows_inserted": {
             "type": "integer",
-            "title": "Rows Inserted"
+            "title": "Rows Inserted",
+            "description": "New, valid rows stored in funding_rounds"
+          },
+          "rows_duplicated": {
+            "type": "integer",
+            "title": "Rows Duplicated",
+            "description": "Valid rows not stored: already in funding_rounds or repeated in the file"
           },
           "rows_rejected": {
             "type": "integer",
-            "title": "Rows Rejected"
+            "title": "Rows Rejected",
+            "description": "Invalid rows, not stored"
           },
           "status": {
             "type": "string",
@@ -1215,10 +1224,12 @@
           "filename",
           "rows",
           "rows_inserted",
+          "rows_duplicated",
           "rows_rejected",
           "status"
         ],
-        "title": "TrainingFileResponse"
+        "title": "TrainingFileResponse",
+        "description": "Every row sent is counted once: rows = rows_inserted + rows_duplicated + rows_rejected."
       },
       "UserResponse": {
         "properties": {

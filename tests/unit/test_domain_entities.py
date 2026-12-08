@@ -143,6 +143,29 @@ class TestFundingRoundInputToFeatures:
         assert round_input.company_domain is None and result["news_source"] is None
 
 
+class TestRowHash:
+    @staticmethod
+    def row(**overrides) -> FundingRound:
+        values = dict(announced_date=date(2025, 3, 1), year=2025, company_domain="acme.io",
+                      founded_year=2021, stage="Seed", amount_status="verified",
+                      amount_usd=1_500_000.0, round_id=None, city="New York")
+        return FundingRound(**{**values, **overrides})
+
+    def test_same_content_gives_the_same_sha256_ignoring_case_and_spaces(self):
+        first = self.row().row_hash()
+
+        assert len(first) == 64
+        assert self.row(city=" new york ", stage="SEED").row_hash() == first
+
+    @pytest.mark.parametrize("change", [{"amount_usd": 2_000_000.0}, {"round_id": "r9"},
+                                        {"city": None}, {"announced_date": date(2025, 3, 2)}])
+    def test_any_different_value_gives_another_hash(self, change):
+        assert self.row(**change).row_hash() != self.row().row_hash()
+
+    def test_storage_metadata_does_not_change_the_hash(self):
+        assert self.row(id=7, training_file_id=3).row_hash() == self.row().row_hash()
+
+
 class TestCompanyHistory:
     def test_counts_rounds_and_takes_last_positive_amount_by_date(self):
         rounds = [stored_round(1, 1_000_000), stored_round(5, 10_000_000), stored_round(9, None)]

@@ -13,7 +13,6 @@ import numpy as np
 import pandas as pd
 from pandas._libs.parsers import STR_NA_VALUES
 
-from app.adapters.outbound.ml import cleaning
 from app.application.ports.training_data_parser import ParsedRounds
 from app.domain.entities import (
     REQUIRED_TRAINING_COLUMNS,
@@ -57,8 +56,11 @@ def _check_columns(df: pd.DataFrame) -> None:
         raise InvalidTrainingFileError(f"missing required columns: {', '.join(missing)}")
 
 
-def _to_numbers(df: pd.DataFrame) -> pd.DataFrame:
+def _to_numbers(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
+    """Convert the numeric columns; a value that is not a finite number (or not an integer
+    in an integer column) makes its row invalid instead of failing the whole file."""
     out = df.copy()
+    invalid = pd.Series(False, index=df.index)
     for col in (*INT_COLUMNS, *FLOAT_COLUMNS):
         if col not in out:
             continue
@@ -67,21 +69,19 @@ def _to_numbers(df: pd.DataFrame) -> pd.DataFrame:
         # inf/-inf parse as numbers but would make log_amount non-finite at training.
         bad |= values.notna() & ~np.isfinite(values)
         if col in INT_COLUMNS:
-            bad |= values.notna() & (values % 1 != 0)
-        if bad.any():
-            raise InvalidTrainingFileError(f"column {col} has {int(bad.sum())} non-numeric, "
-                                           f"non-integer or non-finite value(s)")
-        out[col] = values.astype(float)
-    return out
+            bad |= values.notna() & np.isfinite(values) & (values % 1 != 0)
+        invalid |= bad
+        out[col] = values.where(~bad).astype(float)
+    return out, invalid
 
 
-def _parse_dates(df: pd.DataFrame) -> pd.DataFrame:
-    try:
-        out = cleaning.parse_announced_date(df)
-    except (ValueError, TypeError) as exc:
-        raise InvalidTrainingFileError(f"announced_date has an unreadable date: {exc}") from exc
-    cleaning.check_year_matches_date(out)
-    return out
+def _parse_dates(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
+    """Parse announced_date row by row: a missing or unreadable date, or a `year` that
+    differs from the date's year (never corrected), makes the row invalid."""
+    out = df.copy()
+    out["announced_date"] = pd.to_datetime(out["announced_date"], errors="coerce")
+    invalid = out["announced_date"].isna() | (out["announced_date"].dt.year != out["year"])
+    return out, invalid
 
 
 def _value(raw: Any, as_int: bool = False) -> Any:
@@ -104,13 +104,16 @@ class CsvRoundsParser:
         df = _read(path)
         _check_columns(df)
         df = df.drop(columns=[LEAKING_COLUMN], errors="ignore")
-        df = _parse_dates(_to_numbers(df))
+        df, bad_numbers = _to_numbers(df)
+        df, bad_dates = _parse_dates(df)
         # Stored like FundingRoundInput looks it up, so a known company finds its history.
         df["company_domain"] = df["company_domain"].map(
             lambda v: None if pd.isna(v) else normalize_company_domain(v))
 
         rejected = (
-            df["founded_year"].isna()
+            bad_numbers
+            | bad_dates
+            | df["founded_year"].isna()
             | (df["year"] - df["founded_year"] < 0)
             | df[list(REQUIRED_TEXT_VALUES)].isna().any(axis=1)
         )

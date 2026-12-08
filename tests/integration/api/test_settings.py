@@ -14,7 +14,7 @@ REQUIRED = {"JWT_SECRET": "a" * 32, "ADMIN_EMAIL": "admin@example.com",
 def env(monkeypatch):
     for name in ("DB_PASSWORD", "DATABASE_URL", "JWT_SECRET", "JWT_ALGORITHM",
                  "JWT_EXPIRE_MINUTES", "ADMIN_EMAIL", "ADMIN_PASSWORD", "ARTIFACTS_DIR",
-                 "UPLOADS_DIR", "CORS_ORIGINS", "SEED_DATASET_PATH"):
+                 "UPLOADS_DIR", "CORS_ORIGINS"):
         monkeypatch.delenv(name, raising=False)
     for name, value in REQUIRED.items():
         monkeypatch.setenv(name, value)
@@ -32,7 +32,6 @@ def test_reads_every_variable_from_the_environment(env):
     env.setenv("ARTIFACTS_DIR", "/srv/artifacts")
     env.setenv("UPLOADS_DIR", "/srv/uploads")
     env.setenv("CORS_ORIGINS", "http://localhost:5173, https://app.example.com ,")
-    env.setenv("SEED_DATASET_PATH", "/srv/data/seed.csv")
 
     settings = load()
 
@@ -46,7 +45,6 @@ def test_reads_every_variable_from_the_environment(env):
     assert settings.artifacts_dir == "/srv/artifacts"
     assert settings.uploads_dir == "/srv/uploads"
     assert settings.cors_origins == ["http://localhost:5173", "https://app.example.com"]
-    assert settings.seed_dataset_path == "/srv/data/seed.csv"
 
 
 def test_defaults(env):
@@ -55,14 +53,6 @@ def test_defaults(env):
     assert settings.jwt_algorithm == "HS256"
     assert settings.jwt_expire_minutes == 60
     assert settings.cors_origins == []
-    assert settings.seed_dataset_path is None
-
-
-@pytest.mark.parametrize("value", ["", "   "])
-def test_empty_seed_dataset_path_means_none(env, value):
-    env.setenv("SEED_DATASET_PATH", value)
-
-    assert load().seed_dataset_path is None
 
 
 @pytest.mark.parametrize("missing", ["JWT_SECRET", "ADMIN_EMAIL", "ADMIN_PASSWORD",

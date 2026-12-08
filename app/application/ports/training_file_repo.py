@@ -13,7 +13,11 @@ class TrainingFileRepository(Protocol):
         ...
 
     def update_status(
-        self, training_file_id: int, status: TrainingFileStatus, rows_inserted: int | None = None
+        self,
+        training_file_id: int,
+        status: TrainingFileStatus,
+        rows_inserted: int | None = None,
+        rows_duplicated: int | None = None,
     ) -> None:
-        """Set the load status and, when given, the number of rows inserted."""
+        """Set the load status and, when given, the rows inserted and skipped as duplicates."""
         ...

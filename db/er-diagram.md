@@ -24,8 +24,9 @@ erDiagram
         varchar filename
         varchar stored_path
         int rows "filas recibidas"
-        int rows_inserted
-        int rows_rejected
+        int rows_inserted "filas nuevas guardadas"
+        int rows_duplicated "ya existían o se repetían en el archivo"
+        int rows_rejected "filas inválidas"
         int uploaded_by FK
         varchar status "loaded | failed"
         timestamptz created_at
@@ -50,7 +51,8 @@ erDiagram
         varchar news_source
         varchar news_url
         varchar fliar_profile_url
-        int training_file_id FK "null = CSV original"
+        int training_file_id FK "archivo que trajo la fila"
+        varchar row_hash UK "hash_fila: SHA-256 del contenido"
         timestamptz created_at
     }
     model_versions {

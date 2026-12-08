@@ -50,11 +50,14 @@ Requisitos: Docker con Compose v2.
 
 **Qué pasa en el primer arranque:**
 1. Se aplican las migraciones de Alembic.
-2. Si la tabla `funding_rounds` está vacía, se carga el CSV original.
-3. `artifacts/modelo_rondas.joblib` se registra como **versión 1 activa**, así que la API predice desde el inicio.
-4. Se crea el admin del `.env`.
+2. Se crea el admin del `.env`, si no existe.
 
-Cada paso es idempotente: en los arranques siguientes no repite nada.
+La base de datos **empieza vacía**: no se carga ningún CSV ni se registra ningún modelo. El flujo es:
+1. `POST /training-files`: un admin sube un CSV y sus filas se guardan en `funding_rounds`.
+2. `POST /retrain`: entrena leyendo **solo de la base de datos** y crea la **versión 1**, que queda activa.
+3. Desde ahí `POST /predict` y `GET /options` responden. Antes del primer entrenamiento responden 503 (`No active model version`).
+
+`artifacts/modelo_rondas.joblib` es el modelo que produjo el notebook. Queda en el repositorio como referencia para las pruebas de paridad, pero la API no lo usa.
 
 ### Probar desde Swagger
 
@@ -115,11 +118,23 @@ python scripts/teacher_demo.py run                # --url http://localhost:8001 
 - **Columnas obligatorias:** `announced_date`, `year`, `company_domain`, `founded_year`, `stage`, `sector`, `country`, `city`, `lead_investor`, `investor_count`, `news_mentions`, `news_source`, `amount_usd`, `amount_status`.
 - **Opcionales:** `round_id`, `company_name`, `news_url`, `fliar_profile_url`.
 - **Archivo:** extensión `.csv` y como máximo 20 MB.
-- **Si `year` no coincide con el año de `announced_date`:** se rechaza el archivo completo con 422.
-- **Filas que se rechazan:** se cuentan en `rows_rejected`.
+- **El archivo completo se rechaza con 422** solo si no se puede leer o le faltan columnas obligatorias.
+- **Cada fila se revisa por separado** y se cuenta una sola vez en la respuesta:
+
+  | Campo | Qué cuenta | ¿Se guarda? |
+  |---|---|---|
+  | `rows` | filas enviadas | — |
+  | `rows_inserted` | filas nuevas y válidas | sí |
+  | `rows_duplicated` | filas que ya están en la base o que se repiten dentro del mismo archivo | no |
+  | `rows_rejected` | filas inválidas | no |
+
+  Siempre se cumple `rows = rows_inserted + rows_duplicated + rows_rejected`.
+- **Fila inválida:**
+  - `announced_date` vacía o ilegible, o un `year` distinto del año de `announced_date`;
+  - un número que no es número, un entero con decimales o un valor infinito;
   - `founded_year` nulo, o `company_age` negativa (`founded_year` posterior a `year`);
   - `company_domain`, `stage` o `amount_status` vacíos.
-- **Filas que se ignoran:** las que traen un `round_id` que ya existe.
+- **Fila duplicada:** tiene el mismo `round_id` que otra, o el mismo **hash de fila** (`row_hash`, SHA-256 de todos sus valores sin distinguir mayúsculas ni espacios en los extremos).
 - **`news_excerpt`:** contiene el monto escrito (fuga de datos), así que nunca se usa para entrenar y no se guarda en la base de datos. Sí queda en la copia del CSV original que se guarda en `UPLOADS_DIR`, porque esa copia se guarda tal cual. Si no quieres que quede guardado, quita la columna antes de subir el archivo.
 
 ## Desarrollo local (sin Docker)
@@ -146,7 +161,6 @@ uvicorn app.main:app --reload
 | `ARTIFACTS_DIR` | carpeta de los modelos (`./artifacts`) |
 | `UPLOADS_DIR` | copia de los CSV subidos (`./data/uploads`) |
 | `CORS_ORIGINS` | orígenes permitidos, separados por comas |
-| `SEED_DATASET_PATH` | CSV que se carga en una base vacía al arrancar; vacío = no cargar |
 | `API_PORT` | puerto del host en docker compose (8000 por defecto) |
 
 `.env` nunca va en git.

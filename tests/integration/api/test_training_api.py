@@ -38,7 +38,8 @@ def test_admin_uploads_a_csv(api, admin_headers):
 
     assert response.status_code == 201
     assert response.json() == {"id": 1, "filename": "rounds.csv", "rows": 10,
-                               "rows_inserted": 8, "rows_rejected": 2, "status": "loaded"}
+                               "rows_inserted": 5, "rows_duplicated": 3, "rows_rejected": 2,
+                               "status": "loaded"}
     assert api.upload.calls == [(1, "rounds.csv", CSV)]
 
 

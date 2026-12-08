@@ -46,6 +46,8 @@ class TrainingFileRow(Base):
     stored_path: Mapped[str] = mapped_column(String(1024), nullable=False)
     rows: Mapped[int] = mapped_column(Integer, nullable=False)
     rows_inserted: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    rows_duplicated: Mapped[int] = mapped_column(Integer, nullable=False, default=0,
+                                                 server_default="0")
     rows_rejected: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False)
@@ -61,6 +63,8 @@ class FundingRoundRow(Base):
     __table_args__ = (
         Index("ix_funding_rounds_company_domain_announced_date", "company_domain",
               "announced_date"),
+        # hash_fila: the same CSV row is stored once, even without a round_id.
+        Index("uq_funding_rounds_row_hash", "row_hash", unique=True),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -83,6 +87,7 @@ class FundingRoundRow(Base):
     news_url: Mapped[str | None] = mapped_column(String(2048))
     fliar_profile_url: Mapped[str | None] = mapped_column(String(2048))
     training_file_id: Mapped[int | None] = mapped_column(ForeignKey("training_files.id"))
+    row_hash: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
