@@ -303,11 +303,12 @@ class TestSingleTable:
         rounds.add_many([funding_round("r1", month=1), funding_round("r2", amount=None,
                                                                      amount_status="failed_check")])
 
-        def predict(domain="acme.io", estimated=2e6):
+        def predict(domain="acme.io", estimated=2e6, **extra):
             return predictions.add(Prediction(
                 user_id=ana.id, model_version_id=version.id,
                 input=prediction_input(company_domain=domain, year=2024,
-                                       announced_date=__import__("datetime").date(2024, 9, 1)),
+                                       announced_date=__import__("datetime").date(2024, 9, 1),
+                                       **extra),
                 estimated_amount_usd=estimated, estimated_log10=6.3))
 
         return rounds, predictions, predict, ana, session_factory
@@ -361,3 +362,13 @@ class TestSingleTable:
         assert (training[2].amount_usd, training[2].amount_status) == (1_750_000.0, "verified")
         assert rounds.has_company("ghost.io") is True
         assert predictions.get(999) is None
+
+    def test_form_cities_come_only_from_real_rounds(self, setup):
+        rounds, predictions, predict, ana, _ = setup
+        pending = predict(city="Gotham", country="Chile")
+
+        assert ("Gotham", "Chile") not in rounds.city_countries()
+
+        predictions.set_actual(pending.id, 1_000_000.0, validated_by=ana.id)
+
+        assert ("Gotham", "Chile") in rounds.city_countries()
