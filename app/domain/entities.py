@@ -1,6 +1,7 @@
 """Domain entities and business rules. Standard library only (AGENTS.md section 5)."""
 
 import hashlib
+import json
 import math
 import re
 from collections.abc import Mapping, Sequence
@@ -299,8 +300,10 @@ class FundingRound:
     def row_hash(self) -> str:
         """SHA-256 of the CSV values (`hash_fila`): two rows with the same content are the
         same row. Case and surrounding spaces are ignored; storage metadata is not hashed."""
-        values = (getattr(self, name) for name in ROW_HASH_FIELDS)
-        base = "|".join("" if v is None else str(v).strip().lower() for v in values)
+        values = [getattr(self, name) for name in ROW_HASH_FIELDS]
+        # JSON keeps field boundaries: ("a|b", "c") and ("a", "b|c") stay different.
+        base = json.dumps([None if v is None else str(v).strip().lower() for v in values],
+                          ensure_ascii=False)
         return hashlib.sha256(base.encode("utf-8")).hexdigest()
 
 
