@@ -372,3 +372,12 @@ class TestSingleTable:
         predictions.set_actual(pending.id, 1_000_000.0, validated_by=ana.id)
 
         assert ("Gotham", "Chile") in rounds.city_countries()
+
+    def test_a_csv_row_is_never_reachable_as_a_prediction(self, setup):
+        rounds, predictions, _, ana, _ = setup
+        csv_row = rounds.list_all()[0]
+
+        assert predictions.get(csv_row.id) is None
+        with pytest.raises(LookupError):
+            predictions.set_actual(csv_row.id, 1.0, validated_by=ana.id)
+        assert rounds.list_all()[0].amount_usd == csv_row.amount_usd
