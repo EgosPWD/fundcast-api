@@ -87,22 +87,25 @@ La base de datos **empieza vacía**: no se carga ningún CSV ni se registra ning
 
 ## Demo del flujo del docente
 
-La secuencia es: subir datos → reentrenar → subir más datos → reentrenar.
+La base empieza vacía y el dataset se carga en tres partes desde la interfaz o con el script: **60 %**, **30 %** y **10 %**, con un entrenamiento después de cada carga.
 
 ```bash
-python scripts/teacher_demo.py prepare            # divide el CSV: 80 % semilla y dos lotes de 10 %
-docker compose down -v                            # ¡borra la base! La semilla solo se carga en una base vacía
-SEED_DATASET_PATH=./data/demo/seed.csv docker compose up -d --build
+python scripts/teacher_demo.py prepare            # escribe data/demo/carga_1.csv, carga_2.csv y carga_3.csv
+docker compose down -v                            # ¡borra la base! La demo empieza con la base vacía
+docker compose up -d --build
 python scripts/teacher_demo.py run                # --url http://localhost:8001 si cambiaste API_PORT
 ```
 
-`prepare` divide el CSV en el orden del archivo. Así cada lote trae rondas reales que la base todavía no tiene. Resultado obtenido:
+`prepare` divide el CSV en el orden del archivo. A `carga_2` y `carga_3` les agrega copias de filas de `carga_1`, que cuentan como duplicadas, y filas rotas, que cuentan como inválidas, para que cada carga muestre los tres contadores. Las filas rotas tienen una fecha ilegible, un `investor_count` que no es número, el `company_domain` vacío o un `founded_year` posterior a `year`. Resultado obtenido:
 
-| Paso | Resultado |
-|---|---|
-| Inicio | v1 activa · R² 0,6153 · MAE_log 0,3504 |
-| Subir el lote 1 (2.023 filas) → reentrenar | v2 **inactiva**: MAE_log 0,3644 > 0,3504 + 0,01; la API sigue con la v1 |
-| Subir el lote 2 (2.022 filas) → reentrenar | v3 **activa** · R² 0,6153 · MAE_log 0,3504, igual que el notebook |
+| Paso | Carga (enviadas → nuevas / duplicadas / inválidas) | Modelo |
+|---|---|---|
+| Inicio | base vacía, sin modelo | `/predict` y `/options` responden 503 |
+| `carga_1.csv` (60 %) → entrenar | 12.136 → 12.136 / 0 / 0 | v1 **activa** · R² 0,6218 · MAE_log 0,3590 |
+| `carga_2.csv` (30 %) → reentrenar | 6.148 → 6.068 / 30 / 50 | v2 **activa** · R² 0,6016 · MAE_log 0,3629 |
+| `carga_3.csv` (10 %) → reentrenar | 2.043 → 2.023 / 10 / 10 | v3 **activa** · R² 0,6153 · MAE_log 0,3504, igual que el notebook |
+
+Al final, `funding_rounds` tiene 20.227 filas: cada fila original una sola vez y en el orden del archivo. Por eso el último entrenamiento ve los mismos datos que el notebook.
 
 ### Cómo funciona `/retrain`
 
